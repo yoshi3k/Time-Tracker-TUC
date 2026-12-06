@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no">
-<title>TUC Daily Log v10.22</title>
+<title>TUC Daily Log v10.23</title>
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
@@ -2724,7 +2724,7 @@ function syncExtraReasonRow(which){
 
 // ─── STATE ────────────────────────────────────────────────────
 const LS_KEY  = 'tucDailyLogV4';
-const APP_VER = '10.22';
+const APP_VER = '10.23';
 let state = { entries:[], notes:[], localModified:0, burnPerDay:494, revenuePerHr:170,
   monthlyOverheadBurn:11874, productionHrsPerDay:5.34, productionRate:37.69, workingDaysPerMonth:21.7,
   helperEntries:[], helpers:[], helperPayPeriod:{frequency:'biweekly', anchorDate:'2026-01-05'}, holidays:[] };
@@ -8124,12 +8124,49 @@ async function fetchJobCost(){
                   <td style="padding:8px;text-align:right;font-family:'Bebas Neue',sans-serif;font-size:15px;letter-spacing:0.3px;color:${totalCostActual !== null ? 'var(--text)' : 'var(--text3)'};">${totalCostActual !== null ? fmt(totalCostActual) : '<span style="color:var(--amber);font-size:11px;font-style:italic;">so far</span>'}</td>
                   <td style="padding:8px;text-align:right;font-family:'DM Sans',sans-serif;font-size:12px;font-weight:600;color:${totalCostActual !== null ? (totalCostActual < totalCostEst ? 'var(--green)' : totalCostActual > totalCostEst ? 'var(--red)' : 'var(--text3)') : 'var(--text3)'};">${totalCostActual !== null ? ((totalCostEst - totalCostActual) >= 0 ? '+$' : '−$') + Math.abs(Math.round(totalCostEst - totalCostActual)).toLocaleString() : '—'}</td>
                 </tr>
-                <tr style="border-top:2px solid var(--border2);background:rgba(34,197,94,0.05);">
-                  <td style="padding:8px;color:var(--text);font-size:12px;font-weight:600;">Net Profit <span style="color:var(--text3);font-size:9px;font-weight:400;margin-left:2px;">(ex-GST)</span></td>
+                <tr onclick="toggleCloseout('${jobId}')" style="cursor:pointer;border-top:2px solid var(--border2);background:rgba(34,197,94,0.05);">
+                  <td style="padding:8px;color:var(--text);font-size:12px;font-weight:600;">Net Profit <span style="color:var(--text3);font-size:9px;font-weight:400;margin-left:2px;">(ex-GST)</span><span style="color:var(--text3);font-size:9px;margin-left:5px;">${closeoutOpen.has(jobId)?'▾':'▸'}</span></td>
                   <td style="padding:8px;text-align:right;color:var(--text2);font-family:'Bebas Neue',sans-serif;font-size:14px;letter-spacing:0.3px;">${fmtSigned(netProfitEst)}</td>
                   <td style="padding:8px;text-align:right;font-family:'Bebas Neue',sans-serif;font-size:16px;letter-spacing:0.3px;color:${netProfitActual !== null ? (netProfitActual < 0 ? 'var(--red)' : 'var(--text)') : 'var(--text3)'};">${netProfitActual !== null ? (netProfitActual < 0 ? '−$' + Math.abs(Math.round(netProfitActual)).toLocaleString() : '$' + Math.round(netProfitActual).toLocaleString()) : '<span style="color:var(--amber);font-size:11px;font-style:italic;">so far</span>'}</td>
                   <td style="padding:8px;text-align:right;font-family:'DM Sans',sans-serif;font-size:12px;font-weight:600;color:${netProfitActual !== null ? (netProfitActual > netProfitEst ? 'var(--green)' : netProfitActual < netProfitEst ? 'var(--red)' : 'var(--text3)') : 'var(--text3)'};">${netProfitActual !== null ? ((netProfitActual - netProfitEst) >= 0 ? '+$' : '−$') + Math.abs(Math.round(netProfitActual - netProfitEst)).toLocaleString() : '—'}</td>
                 </tr>
+                ${(()=>{
+                  if(!closeoutOpen.has(jobId)) return '';
+                  const coE = closeoutSplit(netProfitEst);
+                  const coA = netProfitActual !== null ? closeoutSplit(netProfitActual) : null;
+                  const taxPct = (parseFloat(state.corpTaxRate) || 11);
+                  const cell = (v, strong) => v == null
+                    ? '<span style="color:var(--amber);font-size:10px;font-style:italic;">so far</span>'
+                    : '$' + Math.round(v).toLocaleString();
+                  const row = (label, note, est, act, colour) => `
+                    <tr style="background:rgba(0,0,0,0.12);">
+                      <td style="padding:6px 8px 6px 18px;color:var(--text2);font-size:11px;">${label}
+                        <span style="color:var(--text3);font-size:9px;margin-left:4px;">${note}</span></td>
+                      <td style="padding:6px 8px;text-align:right;color:var(--text3);font-family:'Bebas Neue',sans-serif;font-size:13px;">${cell(est)}</td>
+                      <td style="padding:6px 8px;text-align:right;font-family:'Bebas Neue',sans-serif;font-size:13px;color:${colour||'var(--text2)'};">${coA ? cell(act) : cell(null)}</td>
+                      <td style="padding:6px 8px;"></td>
+                    </tr>`;
+                  // In-progress jobs have costs still to land, so "so far" net profit runs
+                  // high. Say so rather than letting the allocation read as instructions.
+                  const live = M.status !== 'completed';
+                  return `
+                    <tr><td colspan="4" style="padding:8px 8px 4px 18px;">
+                      <span style="font-size:9px;letter-spacing:1px;color:var(--text3);text-transform:uppercase;">Financial closeout</span>
+                      ${live ? '<span style="font-size:9px;color:var(--amber);margin-left:6px;">projected — job still running, costs to come</span>' : ''}
+                    </td></tr>
+                    <tr style="background:rgba(0,0,0,0.12);">
+                      <td style="padding:6px 8px 6px 18px;color:var(--text3);font-size:11px;">GST
+                        <span style="color:var(--green);font-size:9px;margin-left:4px;">✓ moved on deposit</span></td>
+                      <td style="padding:6px 8px;text-align:right;color:var(--text3);font-family:'Bebas Neue',sans-serif;font-size:13px;">$${Math.round(M.revenue.gst).toLocaleString()}</td>
+                      <td colspan="2"></td>
+                    </tr>
+                    ${coE.inTheRed && (!coA || coA.inTheRed)
+                      ? `<tr style="background:rgba(0,0,0,0.12);"><td colspan="4" style="padding:8px 8px 8px 18px;color:var(--red);font-size:11px;">No profit to allocate — this job is in the red.</td></tr>`
+                      : row('Corporate tax', '<span onclick="setCorpTaxRate(event)" style="cursor:pointer;border-bottom:1px dotted var(--text3);" title="Tap to change the rate">' + taxPct + '%</span> → Corp Tax', coE.tax, coA && coA.tax, 'var(--text2)')
+                      + row('Working capital', '75% → Checkings', coE.wc, coA && coA.wc, 'var(--text2)')
+                      + row('Profit', '25% → Profit', coE.profit, coA && coA.profit, 'var(--green)')}
+                  `;
+                })()}
               </tbody>
             </table>
           </div>`;
@@ -8844,6 +8881,42 @@ const jobCardOpen = new Set();
 
 // Running Total section expand/collapse state
 const runningTotalOpen = new Set();
+const closeoutOpen = new Set();   // Financial Closeout panels, by job id (v10.23)
+
+// Where a job's money goes once it lands: corp tax off the top, then 75/25 between
+// working capital and the Profit account. GST is shown but never actioned — it is
+// already moved to the GST account when the deposit arrives, and a second line
+// telling him to move it would have him paying it twice.
+function closeoutSplit(netProfit){
+  const rate = (parseFloat(state.corpTaxRate) || 11) / 100;
+  if(!(netProfit > 0)) return {tax:0, rest:0, wc:0, profit:0, inTheRed:true};
+  const tax = Math.round(netProfit * rate);
+  const rest = Math.round(netProfit - tax);
+  const wc = Math.round(rest * 0.75);
+  return {tax, rest, wc, profit: rest - wc, inTheRed:false};
+}
+
+// 11% is the BC small-business combined rate as a starting point, not advice —
+// editable from the closeout panel so the real number can replace it.
+function setCorpTaxRate(ev){
+  if(ev && ev.stopPropagation) ev.stopPropagation();
+  const cur = parseFloat(state.corpTaxRate) || 11;
+  const v = prompt('Corporate tax rate used in the closeout (%):', String(cur));
+  if(v === null) return;
+  const n = parseFloat(v);
+  if(!isFinite(n) || n < 0 || n > 100){ showToast('Enter a percentage between 0 and 100','red'); return; }
+  state.corpTaxRate = Math.round(n * 100) / 100;
+  state.localModified = Date.now();
+  saveState();
+  showToast('Corp tax set to ' + state.corpTaxRate + '%','green');
+  fetchJobCost();
+}
+
+function toggleCloseout(jobId){
+  if(closeoutOpen.has(jobId)) closeoutOpen.delete(jobId);
+  else closeoutOpen.add(jobId);
+  fetchJobCost();
+}
 
 // Completed jobs collapsible section state — keyed by tab name
 const completedSectionOpen = new Set(); // 'jobs' | 'jobcost' | 'capacity'
