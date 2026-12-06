@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no">
-<title>TUC Daily Log v10.23</title>
+<title>TUC Daily Log v10.24</title>
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
@@ -2724,7 +2724,7 @@ function syncExtraReasonRow(which){
 
 // ─── STATE ────────────────────────────────────────────────────
 const LS_KEY  = 'tucDailyLogV4';
-const APP_VER = '10.23';
+const APP_VER = '10.24';
 let state = { entries:[], notes:[], localModified:0, burnPerDay:494, revenuePerHr:170,
   monthlyOverheadBurn:11874, productionHrsPerDay:5.34, productionRate:37.69, workingDaysPerMonth:21.7,
   helperEntries:[], helpers:[], helperPayPeriod:{frequency:'biweekly', anchorDate:'2026-01-05'}, holidays:[] };
@@ -6329,7 +6329,9 @@ async function resyncAllTasks(){
 async function fetchJobSummary(){
   const el = document.getElementById('job-summary-list');
   if(!el) return;
-  el.innerHTML = '<div class="job-summary-empty">Loading…</div>';
+  // v10.24: only blank to "Loading…" the first time. Taps inside a card reload the whole
+  // tab; blanking it collapsed the page to one line and threw him back to the top.
+  if(!el.dataset.rendered) el.innerHTML = '<div class="job-summary-empty">Loading…</div>';
   try {
     // Load capacity schedule so we can sort by capacity order
     try { await capacityLoadSchedule(); } catch(e){}
@@ -6470,6 +6472,9 @@ async function fetchJobSummary(){
 
     if(!Object.keys(jobs).length){ el.innerHTML='<div class="job-summary-empty">No jobs found.<br>Add active jobs in Settings.</div>'; return; }
 
+    // v10.24: keep the page where it was. Clearing and rebuilding run in one go with no
+    // await between, so remembering the scroll here and putting it back below is safe.
+    const __keepY = window.scrollY;
     el.innerHTML = '';
 
     // ── OFFICE CATEGORY CARD ──────────────────────────────────
@@ -6996,7 +7001,9 @@ async function fetchJobSummary(){
       toggleEl.appendChild(__jobsCompletedWrapper);
       el.appendChild(toggleEl);
     }
-  } catch(e){ el.innerHTML='<div class="job-summary-empty">Load failed — check connection</div>'; console.warn(e); }
+    el.dataset.rendered = '1';
+    window.scrollTo(0, __keepY);
+  } catch(e){ delete el.dataset.rendered; el.innerHTML='<div class="job-summary-empty">Load failed — check connection</div>'; console.warn(e); }
 }
 let pastDate=null;
 function jumpToJobSummary(jobName){
@@ -7766,7 +7773,9 @@ function refreshCostModelDerived(){
 async function fetchJobCost(){
   const el = document.getElementById('job-cost-list');
   if(!el) return;
-  el.innerHTML = '<div class="job-summary-empty">Loading…</div>';
+  // v10.24: only blank to "Loading…" the first time. Taps inside a card reload the whole
+  // tab; blanking it collapsed the page to one line and threw him back to the top.
+  if(!el.dataset.rendered) el.innerHTML = '<div class="job-summary-empty">Loading…</div>';
   try {
     // Load capacity schedule so Job Cost can sort by capacity order
     try { await capacityLoadSchedule(); } catch(e){}
@@ -7844,6 +7853,9 @@ async function fetchJobCost(){
       return;
     }
 
+    // v10.24: keep the page where it was. Clearing and rebuilding run in one go with no
+    // await between, so remembering the scroll here and putting it back below is safe.
+    const __keepY = window.scrollY;
     el.innerHTML='';
     // Sort metaRows by capacity order (calculated start date ascending, unscheduled last)
     var jcSortKey = {};
@@ -8721,7 +8733,9 @@ async function fetchJobCost(){
       toggleEl.appendChild(__jcCompletedWrapper);
       el.appendChild(toggleEl);
     }
-  } catch(e){ el.innerHTML='<div class="job-summary-empty">Load failed — check connection</div>'; console.warn(e); }
+    el.dataset.rendered = '1';
+    window.scrollTo(0, __keepY);
+  } catch(e){ delete el.dataset.rendered; el.innerHTML='<div class="job-summary-empty">Load failed — check connection</div>'; console.warn(e); }
 }
 
 // ─── JOB COST LINE ITEMS ──────────────────────────────────────
@@ -11313,7 +11327,9 @@ function capacityTaskList(jobId, phase, rows, accentColor){
 async function renderCapacity(){
   const el = document.getElementById('capacity-body');
   if(!el) return;
-  el.innerHTML = '<div style="padding:20px;text-align:center;color:var(--text3);">Loading…</div>';
+  // v10.24: only blank to "Loading…" the first time. Taps inside a card reload the whole
+  // tab; blanking it collapsed the page to one line and threw him back to the top.
+  if(!el.dataset.rendered) el.innerHTML = '<div style="padding:20px;text-align:center;color:var(--text3);">Loading…</div>';
 
   const headers = {'apikey':SB_KEY,'Authorization':'Bearer '+SB_KEY};
 
@@ -11669,7 +11685,10 @@ async function renderCapacity(){
     html += '</div>';
   }
 
+  const __keepY = window.scrollY; // v10.24: hold scroll across the redraw
   el.innerHTML = html;
+  el.dataset.rendered = '1';
+  window.scrollTo(0, __keepY);
 }
 
 // ─── CAPACITY V2 HELPERS ──────────────────────────────────────
