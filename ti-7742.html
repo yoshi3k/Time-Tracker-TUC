@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no">
-<title>TUC Daily Log v10.24</title>
+<title>TUC Daily Log v10.25</title>
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
@@ -2724,7 +2724,7 @@ function syncExtraReasonRow(which){
 
 // ─── STATE ────────────────────────────────────────────────────
 const LS_KEY  = 'tucDailyLogV4';
-const APP_VER = '10.24';
+const APP_VER = '10.25';
 let state = { entries:[], notes:[], localModified:0, burnPerDay:494, revenuePerHr:170,
   monthlyOverheadBurn:11874, productionHrsPerDay:5.34, productionRate:37.69, workingDaysPerMonth:21.7,
   helperEntries:[], helpers:[], helperPayPeriod:{frequency:'biweekly', anchorDate:'2026-01-05'}, holidays:[] };
@@ -11963,6 +11963,60 @@ function scheduleAutoClose(){
 document.addEventListener('keydown',e=>{if(e.key==='Escape'){closeModal();closeManualModal();document.getElementById('ac-list').classList.remove('open');}});
 document.addEventListener('click',e=>{const list=document.getElementById('ac-list');if(list&&!list.contains(e.target)&&e.target.id!=='entry-desc')list.classList.remove('open');const elist=document.getElementById('edit-ac-list');if(elist&&!elist.contains(e.target)&&e.target.id!=='edit-desc')elist.classList.remove('open');});
 
+// ─── UPDATE CHECK (v10.25) ───────────────────────────────────
+// The iPhone home-screen app keeps its own saved copy of this page and doesn't
+// reliably fetch a new one, so a pushed update only reached him after opening the
+// link in Safari. On open and on returning to the app, fetch the top of the live
+// file (skipping every cache), read the version from its <title>, and offer a
+// one-tap reload if it's newer. A bar, not an automatic reload, so it never
+// refreshes mid-task. Only runs on the GitHub copy; nowhere else to compare with.
+const UPDATE_CHECK_MIN_MS = 10 * 60 * 1000;
+let __lastUpdateCheck = 0;
+function verIsNewer(a, b){
+  const pa = String(a).split('.').map(Number), pb = String(b).split('.').map(Number);
+  for(let i = 0; i < Math.max(pa.length, pb.length); i++){
+    const x = pa[i] || 0, y = pb[i] || 0;
+    if(x !== y) return x > y;
+  }
+  return false;
+}
+async function checkForUpdate(force){
+  try {
+    if(location.hostname !== 'yoshi3k.github.io') return;
+    if(document.getElementById('update-bar')) return;
+    const now = Date.now();
+    if(!force && now - __lastUpdateCheck < UPDATE_CHECK_MIN_MS) return;
+    __lastUpdateCheck = now;
+    // Only the first few KB: the <title> carries the version and sits at the top.
+    // If the server ignores Range we just get the whole file, which still works.
+    const r = await fetch(location.pathname + '?check=' + now, {cache:'no-store', headers:{'Range':'bytes=0-4095'}});
+    if(!r.ok && r.status !== 206) return;
+    const head = await r.text();
+    const m = head.match(/<title>[^<]*?v(\d+(?:\.\d+)+)\s*<\/title>/i);
+    if(!m) return;
+    const live = m[1];
+    if(verIsNewer(live, APP_VER)) showUpdateBar(live);
+  } catch(e){ /* offline or blocked: say nothing, try again next time */ }
+}
+function showUpdateBar(live){
+  if(document.getElementById('update-bar')) return;
+  const bar = document.createElement('div');
+  bar.id = 'update-bar';
+  bar.style.cssText = 'position:fixed;top:0;left:0;right:0;z-index:99999;display:flex;align-items:center;gap:10px;'
+    + 'padding:calc(10px + env(safe-area-inset-top)) 14px 10px;background:var(--amber);color:#0f0f0f;'
+    + "font-family:'DM Sans',sans-serif;font-size:13px;font-weight:600;box-shadow:0 2px 10px rgba(0,0,0,0.5);cursor:pointer;";
+  bar.innerHTML = '<span style="flex:1;">v' + escHtml(live) + ' is out — tap to update</span>'
+    + '<span id="update-bar-x" style="padding:2px 8px;font-size:16px;line-height:1;">✕</span>';
+  bar.onclick = (ev) => {
+    if(ev.target && ev.target.id === 'update-bar-x'){ bar.remove(); return; }
+    // A new query string is a new address to the phone's cache, so this can't
+    // come back with the old saved copy. Local state lives in localStorage.
+    try { saveState(); } catch(e){}
+    location.replace(location.pathname + '?v=' + encodeURIComponent(live));
+  };
+  document.body.appendChild(bar);
+}
+
 // ─── INIT ────────────────────────────────────────────────────
 try {
   loadState();
@@ -11975,6 +12029,8 @@ try {
   fetchCatalog();
   setInterval(()=>{if(!document.hidden)pullFromCloud();},20000);
   document.addEventListener('visibilitychange',()=>{if(!document.hidden)pullFromCloud();});
+  setTimeout(()=>checkForUpdate(true), 3000);
+  document.addEventListener('visibilitychange',()=>{if(!document.hidden)checkForUpdate(false);});
 } catch(initErr){
   console.error('Init error:',initErr);
   document.body.innerHTML='<div style="background:#0f0f0f;color:#e4e4e4;font-family:sans-serif;padding:40px;min-height:100vh"><h2 style="color:#f5a623">TUC Daily Log — Load Error</h2><p style="color:#777;margin-top:12px">'+initErr.message+'</p><button onclick="location.reload()" style="margin-top:24px;background:#f5a623;border:none;color:#000;padding:12px 24px;border-radius:6px;font-size:14px;cursor:pointer">Reload</button></div>';
