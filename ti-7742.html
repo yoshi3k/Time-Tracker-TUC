@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no">
-<title>TUC Daily Log v10.28</title>
+<title>TUC Daily Log v10.29</title>
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
@@ -456,8 +456,10 @@ header{background:var(--surface);border-bottom:1px solid var(--border);padding:1
     <button class="tab-btn"        onclick="switchTab('jobs',this)">Jobs</button>
     <button class="tab-btn"        onclick="switchTab('jobcost',this)">Job Cost</button>
     <button class="tab-btn"        onclick="switchTab('helpers',this)">Helpers</button>
-    <button class="tab-btn"        onclick="switchTab('financials',this)">Financials</button>
-    <button class="tab-btn"        onclick="switchTab('capacity',this)">Capacity</button>
+    <!-- v10.29: Financials and Capacity hidden — no longer used. Tabs and code are intact;
+         remove style="display:none" to bring either back. -->
+    <button class="tab-btn"        onclick="switchTab('financials',this)" style="display:none">Financials</button>
+    <button class="tab-btn"        onclick="switchTab('capacity',this)" style="display:none">Capacity</button>
     <button class="tab-btn"        onclick="switchTab('ratecard',this)">Rate Card</button>
     <button class="tab-btn"        onclick="switchTab('history',this)">History</button>
     <button class="tab-btn"        onclick="switchTab('notes',this)">Notes</button>
@@ -2754,7 +2756,7 @@ function syncExtraReasonRow(which){
 
 // ─── STATE ────────────────────────────────────────────────────
 const LS_KEY  = 'tucDailyLogV4';
-const APP_VER = '10.28';
+const APP_VER = '10.29';
 let state = { entries:[], notes:[], localModified:0, burnPerDay:494, revenuePerHr:170,
   monthlyOverheadBurn:11874, productionHrsPerDay:5.34, productionRate:37.69, workingDaysPerMonth:21.7,
   helperEntries:[], helpers:[], helperPayPeriod:{frequency:'biweekly', anchorDate:'2026-01-05'}, holidays:[] };
