@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no">
-<title>TUC Daily Log v10.27</title>
+<title>TUC Daily Log v10.28</title>
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
@@ -1320,6 +1320,9 @@ const SB_TABLE = 'tuc_time_tracker';
     if(!m) return p;
     const limit = parseInt(m[1], 10);
     if(!limit || limit < 2) return p; // limit=1 lookups are intentional
+    // Paged reads (sbFetchAllRows, v10.27) take full 1000-row pages by design and
+    // keep going until a short page, so a full page there is not truncation. (v10.28)
+    if(/[?&]offset=\d+/.test(url)) return p;
     return p.then(function(res){
       try {
         if(res && res.ok && typeof res.clone === 'function'){
@@ -2751,7 +2754,7 @@ function syncExtraReasonRow(which){
 
 // ─── STATE ────────────────────────────────────────────────────
 const LS_KEY  = 'tucDailyLogV4';
-const APP_VER = '10.27';
+const APP_VER = '10.28';
 let state = { entries:[], notes:[], localModified:0, burnPerDay:494, revenuePerHr:170,
   monthlyOverheadBurn:11874, productionHrsPerDay:5.34, productionRate:37.69, workingDaysPerMonth:21.7,
   helperEntries:[], helpers:[], helperPayPeriod:{frequency:'biweekly', anchorDate:'2026-01-05'}, holidays:[] };
@@ -6974,7 +6977,7 @@ async function fetchJobSummary(){
                 if(el){el.classList.toggle('open');tr.classList.toggle('expanded');}
               ">
                 <td class="jtcol-phase">${t.phase||'—'}</td>
-                <td class="jtcol-name"><span onclick="event.stopPropagation();toggleTaskDone('${t.id}')" title="${t.done?'Mark not finished':'Mark finished — takes its remaining hours out of Capacity'}" style="cursor:pointer;color:${t.done?'var(--green)':'var(--text3)'};font-size:13px;margin-right:5px;">${t.done?'☑':'☐'}</span><span style="${t.done?'text-decoration:line-through;opacity:0.55;':''}">${escHtml(t.task_name)}</span>${t.unplanned?` <span style="font-size:9px;background:rgba(245,166,35,0.15);color:var(--amber);padding:1px 5px;border-radius:3px;letter-spacing:0.5px;">NEW</span>`:''} <span style="font-size:9px;color:var(--text3)">⌄</span></td>
+                <td class="jtcol-name"><span>${escHtml(t.task_name)}</span>${t.unplanned?` <span style="font-size:9px;background:rgba(245,166,35,0.15);color:var(--amber);padding:1px 5px;border-radius:3px;letter-spacing:0.5px;">NEW</span>`:''} <span style="font-size:9px;color:var(--text3)">⌄</span></td>
                 <td class="jtcol-qty">${qtyLabel}</td>
                 <td class="jtcol-actual" style="color:${hrsColor}">${actual.toFixed(1)}h</td>
                 <td class="jtcol-est">${estHrsLabel}</td>
@@ -6991,12 +6994,12 @@ async function fetchJobSummary(){
             const notStarted = job.tasks.filter(t=>!((t.actual_hrs||0)>0));
             if(!notStarted.length) return '';
             const openIt = notStartedOpen.has(job.name);
-            const doneN = notStarted.filter(t=>t.done).length;
+            // v10.28: done checkboxes removed from the Jobs tab — he stopped using them.
+            // The `done` column and Capacity's own tick list are untouched.
             const rows = notStarted.map(t=>{
               const est = t.est_hrs ? t.est_hrs.toFixed(1)+'h' : '—';
-              return '<div style="display:flex;align-items:center;gap:8px;padding:5px 12px;border-top:1px solid var(--border);font-size:11px;'+(t.done?'opacity:0.5;':'')+'">'
-                + '<span onclick="event.stopPropagation();toggleTaskDone(\''+t.id+'\')" style="cursor:pointer;color:'+(t.done?'var(--green)':'var(--text3)')+';font-size:13px;">'+(t.done?'☑':'☐')+'</span>'
-                + '<span style="flex:1;min-width:0;color:var(--text2);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;'+(t.done?'text-decoration:line-through;':'')+'">'+escHtml(t.task_name)+'</span>'
+              return '<div style="display:flex;align-items:center;gap:8px;padding:5px 12px;border-top:1px solid var(--border);font-size:11px;'+'">'
+                + '<span style="flex:1;min-width:0;color:var(--text2);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">'+escHtml(t.task_name)+'</span>'
                 + '<span style="color:var(--text3);font-size:10px;">'+(t.phase||'—')+'</span>'
                 + '<span style="color:var(--text3);min-width:34px;text-align:right;">'+est+'</span>'
                 + '</div>';
@@ -7005,7 +7008,6 @@ async function fetchJobSummary(){
               + '<div onclick="event.stopPropagation();toggleNotStarted(\''+escHtml(job.name).replace(/'/g,"\\'")+'\')" style="display:flex;align-items:center;gap:6px;padding:7px 12px;cursor:pointer;font-size:10px;color:var(--text3);text-transform:uppercase;letter-spacing:1px;">'
               + '<span style="font-size:12px;color:var(--text3);">'+(openIt?'▴':'▾')+'</span>'
               + '<span>Not started (' + notStarted.length + ')</span>'
-              + (doneN?'<span style="color:var(--green);text-transform:none;letter-spacing:0;">· '+doneN+' ticked done</span>':'')
               + '</div>'
               + '<div style="display:'+(openIt?'block':'none')+';">'+rows+'</div>'
               + '</div>';
