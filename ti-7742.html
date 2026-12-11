@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no">
-<title>TUC Daily Log v10.30</title>
+<title>TUC Daily Log v10.31</title>
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
@@ -2797,7 +2797,7 @@ function syncExtraReasonRow(which){
 
 // ─── STATE ────────────────────────────────────────────────────
 const LS_KEY  = 'tucDailyLogV4';
-const APP_VER = '10.30';
+const APP_VER = '10.31';
 let state = { entries:[], notes:[], localModified:0, burnPerDay:494, revenuePerHr:170,
   monthlyOverheadBurn:11874, productionHrsPerDay:5.34, productionRate:37.69, workingDaysPerMonth:21.7,
   helperEntries:[], helpers:[], helperPayPeriod:{frequency:'biweekly', anchorDate:'2026-01-05'}, holidays:[] };
@@ -3210,13 +3210,14 @@ function jobCostModel(jobId, opts){
   // Your own scope: the imported estimate less whatever you handed off.
   const estHrsOwn = Math.max(0, estHrsTotal - subHrsDisplaced);
 
-  const matItems = lineItems.filter(li => !isLabourExtra(li) && !isSubLine(li));
+  // v10.31: a subtrade budget line records money already inside the estimate — not a purchase
+  const matItems = lineItems.filter(li => !isLabourExtra(li) && !isSubLine(li) && !isSubtradeBudgetLine(li));
   const spentMainAll = matItems.reduce((s,li) => li.isFinishing ? s : s + amt(li), 0);
   const spentMainPaid = matItems.reduce((s,li) =>
     (li.isFinishing || itemStatus(li) !== 'paid') ? s : s + amt(li), 0);
   const spentFinishingMat = matItems.reduce((s,li) => li.isFinishing ? s + amt(li) : s, 0);
   const totalActualMat = spentMainAll + spentFinishingMat;
-  const hasMaterials = lineItems.length > 0;
+  const hasMaterials = lineItems.some(li => !isSubtradeBudgetLine(li));
   const matSetAside = Math.max(estMaterials, totalActualMat);
   const extraLineItems = lineItems.filter(li => li.isExtra);
   const extraMatCost = extraLineItems.filter(li => !isLabourExtra(li)).reduce((s,li) => s + amt(li), 0);
@@ -6445,8 +6446,15 @@ async function fetchJobSummary(){
     const subbedShopByJob = {};
     const subbedInstallByJob = {};
     const subCostByJob = {};
+    const stTasksByJob = {};   // v10.31: task names whose time belongs to a subtrade
     (await actualsRes.json().catch(()=>[])||[]).forEach(r=>{
       if(!Array.isArray(r.line_items)) return;
+      r.line_items.forEach(li=>{
+        if(!isSubtradeBudgetLine(li)) return;
+        const t = (li.stTask || li.stName || '').trim().toLowerCase();
+        if(!t) return;
+        (stTasksByJob[r.job_id] = stTasksByJob[r.job_id] || new Set()).add(t);
+      });
       let h = 0, hs = 0, hi = 0;
       r.line_items.forEach(li=>{
         if(!(li && li.isSub && (li.subKind||'invoice') === 'quote')) return;
@@ -6786,13 +6794,24 @@ async function fetchJobSummary(){
         extraHrsForJob += msToHrs(e.endTs - e.startTs);
       });
       extraHrsForJob = Math.round(extraHrsForJob*100)/100;
+      // Subtrade time (v10.31): priced in dollars inside materials, not in the hours
+      // estimate — so, like extras, it must not eat into "hours left".
+      let stHrsForJob = 0;
+      const __stTasks = firstTaskJobId && stTasksByJob[firstTaskJobId];
+      if(__stTasks) state.entries.forEach(e => {
+        if(!e.endTs || e.jobId !== firstTaskJobId || e.isExtra || e.isFinishing) return;
+        if(!countsTowardJobLabour(e)) return;
+        if(!__stTasks.has((e.taskName||'').trim().toLowerCase())) return;
+        stHrsForJob += msToHrs(e.endTs - e.startTs);
+      });
+      stHrsForJob = Math.round(stHrsForJob*100)/100;
 
       // Elapsed = you + helper. This is what the split blocks show.
       const installActual = Math.round((installTaskHrs + helperInstallHrs)*100)/100;
       const shopActual    = Math.round((shopTaskHrs + helperShopHrs)*100)/100;
       const mainActual    = Math.round((yourMainHrs + helperHrsForJob)*100)/100;
       // Scope = elapsed minus extras. THIS is what the estimate is measured against.
-      const scopeActual   = Math.max(0, Math.round((mainActual - extraHrsForJob)*100)/100);
+      const scopeActual   = Math.max(0, Math.round((mainActual - extraHrsForJob - stHrsForJob)*100)/100);
       const headerRemaining = headerEst>0 ? Math.round((headerEst - scopeActual)*100)/100 : null;
       const headerPct = headerEst>0&&scopeActual>0 ? Math.round(scopeActual/headerEst*100) : null;
       const headerCls = headerPct===null?'':headerPct>100?'over':'under';
@@ -6877,7 +6896,7 @@ async function fetchJobSummary(){
           ${firstTaskJobId ? `<button onclick="event.stopPropagation();rateCardPushFromJob(this.dataset.jobid,this.dataset.jobname)" data-jobid="${firstTaskJobId}" data-jobname="${escHtml(job.name||'')}" title="Push job task rates to rate card" style="background:none;border:1px solid var(--border2);color:var(--text2);font-family:'DM Sans',sans-serif;font-size:10px;font-weight:600;padding:4px 8px;border-radius:4px;white-space:nowrap;flex-shrink:0;cursor:pointer;">→ Rate</button>` : ''}
           <div class="job-card-stat" style="min-width:38px;flex-shrink:0">
             <div class="job-card-stat-val" style="color:var(--green)">${scopeActual.toFixed(1)}h</div>
-            <div class="job-card-stat-lbl">${extraHrsForJob>0?'Scope':(finishingHrs>0?'Main':'Logged')}</div>
+            <div class="job-card-stat-lbl">${(extraHrsForJob>0||stHrsForJob>0)?'Scope':(finishingHrs>0?'Main':'Logged')}</div>
           </div>
           <div class="job-card-stat" style="min-width:38px;flex-shrink:0">
             <div class="job-card-stat-val" style="color:var(--text2)">${headerEst>0?headerEst.toFixed(1)+'h':'—'}</div>
@@ -6892,8 +6911,8 @@ async function fetchJobSummary(){
             <div class="job-card-stat-lbl">%</div>
           </div>
         </div>
-        ${(helperHrsForJob > 0 || extraHrsForJob > 0 || subbedHrs > 0) ? `<div style="padding:3px 12px;background:${extraHrsForJob>0?'rgba(56,189,248,0.06)':subbedHrs>0?'rgba(192,132,252,0.06)':'rgba(168,85,247,0.06)'};border-bottom:1px solid var(--border);font-size:10px;color:var(--text3);">
-          ↳ ${mainActual.toFixed(1)}h elapsed${helperHrsForJob>0?` · ${yourMainHrs.toFixed(1)}h you + <span style="color:#a855f7">${helperHrsForJob.toFixed(1)}h helper</span>`:''}${extraHrsForJob>0?` · <span style="color:#38bdf8">+${extraHrsForJob.toFixed(1)}h extra (billable)</span>`:''}${subbedHrs>0?` · est <span style="color:#c084fc">${headerEstRaw.toFixed(1)}h − ${subbedHrs.toFixed(1)}h subbed</span>`:''}
+        ${(helperHrsForJob > 0 || extraHrsForJob > 0 || subbedHrs > 0 || stHrsForJob > 0) ? `<div style="padding:3px 12px;background:${extraHrsForJob>0?'rgba(56,189,248,0.06)':subbedHrs>0?'rgba(192,132,252,0.06)':'rgba(168,85,247,0.06)'};border-bottom:1px solid var(--border);font-size:10px;color:var(--text3);">
+          ↳ ${mainActual.toFixed(1)}h elapsed${helperHrsForJob>0?` · ${yourMainHrs.toFixed(1)}h you + <span style="color:#a855f7">${helperHrsForJob.toFixed(1)}h helper</span>`:''}${extraHrsForJob>0?` · <span style="color:#38bdf8">+${extraHrsForJob.toFixed(1)}h extra (billable)</span>`:''}${stHrsForJob>0?` · <span style="color:#2dd4bf">+${stHrsForJob.toFixed(1)}h subtrade</span>`:''}${subbedHrs>0?` · est <span style="color:#c084fc">${headerEstRaw.toFixed(1)}h − ${subbedHrs.toFixed(1)}h subbed</span>`:''}
         </div>` : ''}
         <div class="job-card-content" style="display:none;">
         <div class="job-card-split" style="display:flex;flex-direction:row;border-bottom:1px solid var(--border);">
@@ -8008,9 +8027,11 @@ async function fetchJobCost(){
       // block, never the materials list or its totals.
       const isLabourExtraLI = li => li && li.isExtra && li.extraKind === 'labour';
       const isSubLI = li => li && li.isSub === true;
-      const mainLineItems = lineItems.filter(li=>!li.isFinishing && !isLabourExtraLI(li) && !isSubLI(li));
-      const finishingLineItems = lineItems.filter(li=>li.isFinishing && !isLabourExtraLI(li) && !isSubLI(li));
-      const actualMaterials = mainLineItems.length > 0 ? Math.round(mainLineItems.reduce((s,li)=>s+(li.amount||0),0)*100)/100 : null;
+      // v10.31: subtrade lines are listed in their own section; their purchases still count as materials
+      const mainLineItems = lineItems.filter(li=>!li.isFinishing && !isLabourExtraLI(li) && !isSubLI(li) && !isSubtradeLine(li));
+      const finishingLineItems = lineItems.filter(li=>li.isFinishing && !isLabourExtraLI(li) && !isSubLI(li) && !isSubtradeLine(li));
+      const __matForActual = lineItems.filter(li=>!li.isFinishing && !isLabourExtraLI(li) && !isSubLI(li) && !isSubtradeBudgetLine(li));
+      const actualMaterials = __matForActual.length > 0 ? Math.round(__matForActual.reduce((s,li)=>s+(li.amount||0),0)*100)/100 : null;
       const finishingMaterialsSpent = finishingLineItems.reduce((s,li)=>s+(li.amount||0),0);
       const finishingBudget = actual.finishing_budget||null;
       const finishingHrs = Math.round((finishingHrsPerJob[jobId]||0)*100)/100;
@@ -8042,6 +8063,7 @@ async function fetchJobCost(){
         status: __jcIsVoided ? 'voided' : (__jcIsCompleted ? 'completed' : 'active'),
         basis: 'actual'
       });
+      const __ST = subtradeSummary(jobId, M, lineItems);   // v10.31
       const _revExGstJC = M.revenue.revExGst;
       const _prodRJC = M.rates.prod;
       const _ohRJC = M.rates.overhead;
@@ -8100,10 +8122,11 @@ async function fetchJobCost(){
       const helperCostJC = M.labour.helperCost || 0;
       const finHrsJC = M.hours.finishing || 0;
       const splitFinJC = (M.finishing.budget || 0) > 0;
-      const hrsUsedVsEst = Math.round((actualHrs + helperHrsJC) * 10) / 10;
+      // v10.31: subtrade time was priced in dollars, not in the hours estimate
+      const hrsUsedVsEst = Math.round((actualHrs + helperHrsJC - __ST.hrs) * 10) / 10;
       const hrsLeft = estHrsOwnJC > 0 ? Math.round((estHrsOwnJC - hrsUsedVsEst) * 10) / 10 : null;
       const hrsLeftGP = hrsLeft != null ? Math.round(hrsLeft * gpPerHr) : null;
-      const hrVariance = estHrsOwnJC>0 ? Math.round((actualHrs-estHrsOwnJC)*10)/10 : null;
+      const hrVariance = estHrsOwnJC>0 ? Math.round((actualHrs-__ST.hrs-estHrsOwnJC)*10)/10 : null;
       const hrVarianceGP = hrVariance!=null ? Math.round(hrVariance*gpPerHr) : null;
 
       // Status
@@ -8159,19 +8182,21 @@ async function fetchJobCost(){
           const splitFin = finBudget > 0;
           const yourLabourEst = M.hours.estOwn * M.rates.prod;
           const yourLabourActual = M.labour.mainWage + helperCostVal
-            + (splitFin ? 0 : M.labour.finWage) + __al.wage;
+            + (splitFin ? 0 : M.labour.finWage) + __al.wage - __ST.wage;   // v10.31: subtrade time moves to its row
           const ohRate = M.rates.overhead;
           const ohEst = M.hours.estOwn * ohRate;
-          const ohActual = M.labour.mainOh + (splitFin ? 0 : M.labour.finOh) + __al.oh;
-          const matEstRow = splitFin ? M.materials.estMain : M.materials.estTotal;
+          const ohActual = M.labour.mainOh + (splitFin ? 0 : M.labour.finOh) + __al.oh - __ST.oh;
+          // v10.31: the subtrade budget sits inside the materials estimate; it and its
+          // purchases move to the Subtrades row. Totals are unchanged.
+          const matEstRow = (splitFin ? M.materials.estMain : M.materials.estTotal) - __ST.budget;
           const matActRow = combinedMaterialsActual === null ? null
-            : (splitFin ? M.materials.spentMainAll + __al.mat : combinedMaterialsActual);
+            : (splitFin ? M.materials.spentMainAll + __al.mat : combinedMaterialsActual) - __ST.mat;
           const finNote = splitFin ? ', excl. finishing' : '';
           const subCommittedVal = M.subs ? M.subs.committed : 0;
           // Rows now read: main materials + main labour + main OH + finishing + subs.
           // estMain + finBudget replaces estTotal so the column still sums to the same
           // number it did when materials carried finishing.
-          const totalCostEst = matEstRow + yourLabourEst + ohEst + (splitFin ? finBudget : 0) + subCommittedVal;
+          const totalCostEst = matEstRow + yourLabourEst + ohEst + (splitFin ? finBudget : 0) + subCommittedVal + __ST.budget;
           const totalCostActual = (combinedMaterialsActual !== null) ? M.net.totalCost + __al.total : null;
           const revExGstCollapse = M.revenue.revExGst;
           const netProfitEst = M.net.est;
@@ -8231,6 +8256,7 @@ async function fetchJobCost(){
                 ${collapseRow('Labour', yourLabourEst, yourLabourActual > 0 ? yourLabourActual : null, false, (helperCostVal > 0 ? 'you + helper' : 'you') + finNote)}
                 ${collapseRow('Overhead', ohEst, ohActual > 0 ? ohActual : null, false, '$' + Math.round(ohRate) + '/hr ' + (ohLockedJC ? 'locked' : 'live') + finNote)}
                 ${splitFin ? collapseRow('Finishing', finBudget, finActual > 0 ? finActual : null, false, 'materials + labour + OH') : ''}
+                ${__ST.count ? collapseRow('Subtrades', __ST.budget, __ST.cost > 0 ? __ST.cost : null, false, (__ST.hrs > 0 ? __ST.hrs.toFixed(1) + 'h + ' : '') + 'materials, yours') : ''}
                 ${subCommittedVal > 0 ? collapseRow('Subcontractors', subCommittedVal, subCommittedVal, false, M.subs.hoursDisplaced > 0 ? M.subs.hoursDisplaced.toFixed(1) + 'h off est' : '') : ''}
                 <tr style="border-top:2px solid var(--border2);background:rgba(0,0,0,0.15);">
                   <td style="padding:8px;color:var(--text);font-size:12px;font-weight:600;">Total Cost</td>
@@ -8513,6 +8539,7 @@ async function fetchJobCost(){
                 const globalIdx = lineItems.indexOf(li);
                 return renderLineItemRow(jobId, jobName, globalIdx, li);
               }).join('')}
+              ${__ST.mat > 0 ? `<div style="font-size:10px;color:var(--text3);padding:2px 0;">+ $${Math.round(__ST.mat).toLocaleString()} bought for subtrades — listed under Subtrades</div>` : ''}
             </div>
             <!-- Add main line item -->
             <div style="display:flex;gap:6px;margin-top:6px;">
@@ -8702,6 +8729,8 @@ async function fetchJobCost(){
                   + '</div>')
             + '</div></div>';
         })()}
+        <!-- SUBTRADES (v10.31) — hidden when collapsed -->
+        ${renderSubtradeSection(jobId, jobName, __ST, isOpen)}
         <!-- EXTRAS / CHANGE ORDERS — billing checklist, hidden when collapsed -->
         ${(()=>{
           const $$ = n => '$' + Math.round(n).toLocaleString();
@@ -8837,7 +8866,7 @@ async function fetchJobCost(){
         }
         if(__jcIsShared) card.dataset.pgShared = '1';
         g.members.appendChild(card);
-        if(!__jcIsVoided) g.models.push({M, shared: __jcIsShared});
+        if(!__jcIsVoided) g.models.push({M, shared: __jcIsShared, st: __ST});
         return;
       }
       if(__jcIsCompleted){
@@ -9210,12 +9239,16 @@ function fillJcProjectGroup(g){
   const ohEst = sum(M => M.hours.estOwn * M.rates.overhead);
   const ohAct = sum(M => M.labour.mainOh + M.labour.finOh);
   const subs = sum(M => M.subs ? M.subs.committed : 0);
+  // v10.31: subtrades come out of the materials/labour/overhead rows into their own
+  const stSum = k => Ms.reduce((s,x) => s + ((x.st && x.st[k]) || 0), 0);
+  const stB = stSum('budget'), stMat = stSum('mat'), stWage = stSum('wage'), stOh = stSum('oh'), stHrs = stSum('hrs');
+  const stCount = stSum('count');
   const totEst = matEst + labEst + ohEst + subs;
   const totAct = sum(M => M.net.totalCost);
   const netEst = sum(M => M.net.est);
   const netAct = sum(M => M.net.actual);
   const hrsEst = sum(M => M.hours.estOwn);
-  const hrsAct = sum(M => M.hours.total + (M.hours.helper || 0));
+  const hrsAct = sum(M => M.hours.total + (M.hours.helper || 0)) - Ms.reduce((t,x) => t + ((x.st && x.st.hrs) || 0), 0);
   // Same convention as a single card: no actual net until a material line exists.
   const hasAct = Ms.some(x => x.M.materials.hasAny);
   const units = Ms.filter(x => !x.shared).length;
@@ -9247,9 +9280,10 @@ function fillJcProjectGroup(g){
     + '</div>'
     + '<table style="width:100%;border-collapse:collapse;"><thead><tr style="border-bottom:1px solid var(--border);">'
     +   '<th></th>' + th('Est') + th('Actual') + th('Variance') + '</tr></thead><tbody>'
-    + row('Materials', 'all spaces + shared', matEst, hasAct ? matAct : null, false)
-    + row('Labour', 'you + helper', labEst, labAct > 0 ? labAct : null, false)
-    + row('Overhead', '', ohEst, ohAct > 0 ? ohAct : null, false)
+    + row('Materials', 'all spaces + shared', matEst - stB, hasAct ? matAct - stMat : null, false)
+    + row('Labour', 'you + helper', labEst, labAct - stWage > 0 ? labAct - stWage : null, false)
+    + row('Overhead', '', ohEst, ohAct - stOh > 0 ? ohAct - stOh : null, false)
+    + (stCount ? row('Subtrades', (stHrs > 0 ? stHrs.toFixed(1) + 'h + ' : '') + 'materials', stB, (stMat + stWage + stOh) > 0 ? stMat + stWage + stOh : null, false) : '')
     + (subs > 0 ? row('Subcontractors', '', subs, subs, false) : '')
     + row('<b>Total Cost</b>', '', totEst, hasAct ? totAct : null, false)
     + row('<b>Net Profit</b>', '(ex-GST)', netEst, hasAct ? netAct : null, true)
@@ -9257,6 +9291,266 @@ function fillJcProjectGroup(g){
     + '<div style="display:flex;justify-content:space-between;font-size:10px;color:var(--text3);padding:6px 8px 0;">'
     +   '<span>Hours ' + hrsAct.toFixed(1) + ' of ' + hrsEst.toFixed(1) + ' est</span>'
     +   '<span>Tap the header for each space</span>'
+    + '</div></div>';
+}
+
+// ─── SUBTRADES (v10.31) ──────────────────────────────────────
+// A subtrade is money in the estimate for work priced as if someone else would do it
+// (laminate tops, locks) that he does himself. The budget sits INSIDE the materials
+// estimate. Each subtrade has one budget line plus purchase lines, all stored in
+// tuc_job_actuals.line_items with isSubtrade:true (same pattern as subcontractors):
+//   stKind 'budget'    — stName, stBudget, stMarkup (%), stTask; amount is always 0
+//   stKind 'materials' — a purchase for it; amount counts as materials as usual
+// Hours are his time entries on this job whose task name matches stTask.
+// Working money = budget less markup; what's left after purchases and his hours,
+// at this job's own wage + overhead, is the hours he still has to do it.
+// Nothing here changes a job's total cost or net profit — the Job Cost table only
+// moves the subtrade's budget and spend out of the Materials / Labour / Overhead rows
+// into its own Subtrades row.
+function isSubtradeLine(li){ return !!(li && li.isSubtrade === true); }
+function isSubtradeBudgetLine(li){ return isSubtradeLine(li) && li.stKind === 'budget'; }
+function subtradeSummary(jobId, M, lineItems){
+  const items = Array.isArray(lineItems) ? lineItems : [];
+  const prod = M.rates.prod, oh = M.rates.overhead, rate = prod + oh;
+  const groups = {};
+  const keyOf = n => (n || 'Subtrade').trim().toLowerCase();
+  items.forEach((li, idx) => {
+    if(!isSubtradeLine(li)) return;
+    const k = keyOf(li.stName);
+    if(!groups[k]) groups[k] = {name: (li.stName || 'Subtrade').trim(), budget: 0, markup: 10, task: '', budgetIndex: null, mat: 0, purchases: []};
+    const g = groups[k];
+    if(li.stKind === 'budget'){
+      g.budget += parseFloat(li.stBudget) || 0;
+      g.markup = li.stMarkup != null && li.stMarkup !== '' ? (parseFloat(li.stMarkup) || 0) : 10;
+      g.task = (li.stTask || li.stName || '').trim();
+      g.budgetIndex = idx;
+      g.name = (li.stName || g.name).trim();
+    } else {
+      const a = parseFloat(li.amount) || 0;
+      g.mat += a;
+      g.purchases.push({lineIndex: idx, desc: li.desc || 'Purchase', amount: a});
+    }
+  });
+  const list = Object.values(groups);
+  list.forEach(g => {
+    const t = g.task.toLowerCase();
+    let hrs = 0;
+    if(t) state.entries.forEach(e => {
+      if(!e.endTs || e.jobId !== jobId || e.isExtra || e.isFinishing) return;
+      if(!countsTowardJobLabour(e)) return;
+      if((e.taskName || '').trim().toLowerCase() !== t) return;
+      hrs += msToHrs(e.endTs - e.startTs);
+    });
+    g.hrs = Math.round(hrs * 100) / 100;
+    g.markupAmt = g.budget * g.markup / 100;
+    g.working = g.budget - g.markupAmt;
+    g.wage = g.hrs * prod;
+    g.oh = g.hrs * oh;
+    g.cost = g.mat + g.wage + g.oh;
+    g.leftAfterMat = g.working - g.mat;
+    g.left = g.working - g.cost;
+    g.hrsAvail = rate > 0 ? g.leftAfterMat / rate : 0;   // hours the money buys after purchases
+    g.hrsToGo = rate > 0 ? g.left / rate : 0;            // ...less what's already logged
+  });
+  const sum = k => list.reduce((s, g) => s + (g[k] || 0), 0);
+  return {list, rate, count: list.length, budget: sum('budget'), mat: sum('mat'), hrs: sum('hrs'),
+    wage: sum('wage'), oh: sum('oh'), cost: sum('cost'), working: sum('working'), left: sum('left')};
+}
+const ST_TEAL = '#2dd4bf';
+function openSubtradeModal(jobId, jobName, lineIndex, kindPreset, namePreset){
+  const items = getLocalLineItems(jobId);
+  const li = (lineIndex != null) ? items[lineIndex] : null;
+  if(lineIndex != null && !li){ showToast('Not found','red'); return; }
+  const old = document.getElementById('st-modal');
+  if(old) old.remove();
+  const names = [];
+  items.forEach(x => { if(isSubtradeBudgetLine(x) && x.stName && names.indexOf(x.stName) === -1) names.push(x.stName); });
+  const kind = li ? (li.stKind === 'budget' ? 'budget' : 'materials') : (kindPreset || (names.length ? 'materials' : 'budget'));
+  const taskNames = [];
+  [].concat(catalog.installTasks || [], catalog.shopTasks || []).forEach(t => {
+    if(t && t.name && taskNames.indexOf(t.name) === -1) taskNames.push(t.name);
+  });
+  const jn = escHtml(jobName || '').replace(/'/g, "\\'");
+  const inp = 'width:100%;background:#0a0a0a;border:1px solid var(--border);color:var(--text);padding:9px 10px;border-radius:5px;font-size:13px;';
+  const lbl = 'font-size:10px;color:var(--text3);text-transform:uppercase;letter-spacing:1px;display:block;margin-bottom:4px;';
+  const modal = document.createElement('div');
+  modal.id = 'st-modal';
+  modal.style.cssText = 'position:fixed;inset:0;background:rgba(0,0,0,0.85);z-index:10000;display:flex;align-items:flex-start;justify-content:center;padding:40px 16px;overflow-y:auto;';
+  modal.innerHTML = `
+    <div style="background:#1a1a1a;border:1px solid ${ST_TEAL};border-radius:10px;padding:18px;max-width:400px;width:100%;">
+      <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:4px;">
+        <div style="font-family:'Bebas Neue',sans-serif;font-size:18px;letter-spacing:1.5px;color:${ST_TEAL};">${li ? 'Edit Subtrade Line' : 'Add Subtrade Line'}</div>
+        <button onclick="closeSubtradeModal()" style="background:none;border:none;color:var(--text2);font-size:20px;cursor:pointer;padding:0 6px;">×</button>
+      </div>
+      <div style="font-size:11px;color:var(--text3);margin-bottom:14px;">${escHtml(jobName || '')}</div>
+      <div style="margin-bottom:10px;">
+        <label style="${lbl}">Line type</label>
+        <select id="st-kind" onchange="stModalSync()" ${li ? 'disabled' : ''} style="${inp}">
+          <option value="budget"${kind === 'budget' ? ' selected' : ''}>Budget — the subtrade amount from the cost breakdown</option>
+          <option value="materials"${kind === 'materials' ? ' selected' : ''}>Purchase — material bought for it</option>
+        </select>
+      </div>
+      <div style="margin-bottom:10px;">
+        <label style="${lbl}">Subtrade</label>
+        <input type="text" id="st-name" list="st-name-list" maxlength="60" value="${escHtml(li ? (li.stName || '') : (namePreset || names[0] || ''))}" placeholder="Laminate Tops" style="${inp}">
+        <datalist id="st-name-list">${names.map(n => '<option value="' + escHtml(n) + '"></option>').join('')}</datalist>
+      </div>
+      <div id="st-budget-wrap">
+        <div style="display:flex;gap:8px;margin-bottom:10px;">
+          <div style="flex:2;">
+            <label style="${lbl}">Budget $</label>
+            <input type="number" id="st-budget" step="1" min="0" value="${li && li.stKind === 'budget' ? (li.stBudget || '') : ''}" placeholder="0" style="${inp}border-color:${ST_TEAL};color:${ST_TEAL};">
+          </div>
+          <div style="flex:1;">
+            <label style="${lbl}">Markup %</label>
+            <input type="number" id="st-markup" step="1" min="0" max="100" value="${li && li.stKind === 'budget' && li.stMarkup != null ? li.stMarkup : 10}" style="${inp}">
+          </div>
+        </div>
+        <div style="margin-bottom:10px;">
+          <label style="${lbl}">Task you'll log its time to</label>
+          <input type="text" id="st-task" list="st-task-list" maxlength="60" value="${escHtml(li && li.stKind === 'budget' ? (li.stTask || '') : '')}" placeholder="same as the name" style="${inp}">
+          <datalist id="st-task-list">${taskNames.map(n => '<option value="' + escHtml(n) + '"></option>').join('')}</datalist>
+        </div>
+      </div>
+      <div id="st-mat-wrap">
+        <div style="margin-bottom:10px;">
+          <label style="${lbl}">Description</label>
+          <input type="text" id="st-desc" maxlength="120" value="${escHtml(li && li.stKind !== 'budget' ? (li.desc || '') : '')}" placeholder="Laminate sheets — Richelieu" style="${inp}">
+        </div>
+        <div style="margin-bottom:10px;">
+          <label style="${lbl}">Amount $</label>
+          <input type="number" id="st-amt" step="1" min="0" value="${li && li.stKind !== 'budget' ? (li.amount || '') : ''}" placeholder="0" style="${inp}border-color:${ST_TEAL};color:${ST_TEAL};">
+        </div>
+      </div>
+      <div id="st-preview" style="font-size:10px;color:var(--text3);margin-bottom:14px;line-height:1.5;"></div>
+      <div style="display:flex;gap:8px;">
+        <button onclick="closeSubtradeModal()" style="flex:1;background:none;border:1px solid var(--border);color:var(--text2);padding:10px;border-radius:6px;cursor:pointer;font-family:'DM Sans',sans-serif;">Cancel</button>
+        ${li ? `<button onclick="removeSubtradeLine('${jobId}','${jn}',${lineIndex});closeSubtradeModal();" style="background:none;border:1px solid var(--red);color:var(--red);padding:10px 12px;border-radius:6px;cursor:pointer;font-family:'DM Sans',sans-serif;">Delete</button>` : ''}
+        <button onclick="saveSubtradeLine('${jobId}','${jn}',${lineIndex == null ? 'null' : lineIndex})" style="flex:1;background:${ST_TEAL};border:none;color:#0a0a0a;padding:10px;border-radius:6px;cursor:pointer;font-family:'DM Sans',sans-serif;font-weight:600;">Save</button>
+      </div>
+    </div>`;
+  document.body.appendChild(modal);
+  const meta = (window.__jcMetaCache && window.__jcMetaCache[jobId]) || {};
+  const rate = productionRateForJob(meta) + overheadRateForJob(meta);
+  const sync = () => {
+    const k = (document.getElementById('st-kind') || {}).value;
+    document.getElementById('st-budget-wrap').style.display = k === 'budget' ? 'block' : 'none';
+    document.getElementById('st-mat-wrap').style.display = k === 'budget' ? 'none' : 'block';
+    const out = document.getElementById('st-preview');
+    if(k !== 'budget'){ out.textContent = 'Counts as materials on this job, and comes off this subtrade\'s money before hours are worked out.'; return; }
+    const b = parseFloat((document.getElementById('st-budget') || {}).value) || 0;
+    const m = parseFloat((document.getElementById('st-markup') || {}).value);
+    const mk = isNaN(m) ? 10 : m;
+    if(b <= 0){ out.textContent = 'Enter the subtrade amount from the cost breakdown. It\'s already inside this job\'s materials estimate, so it moves to its own row rather than adding to the job.'; return; }
+    const w = b * (1 - mk / 100);
+    out.innerHTML = '$' + Math.round(b).toLocaleString() + ' less ' + mk + '% markup = <b>$' + Math.round(w).toLocaleString() + '</b> to work with'
+      + (rate > 0 ? ' — about <b>' + (w / rate).toFixed(1) + 'h</b> at this job\'s $' + rate.toFixed(2) + '/hr before any materials.' : '.');
+  };
+  window.stModalSync = sync;
+  ['st-budget', 'st-markup'].forEach(id => { const i = document.getElementById(id); if(i) i.addEventListener('input', sync); });
+  sync();
+}
+function closeSubtradeModal(){ const m = document.getElementById('st-modal'); if(m) m.remove(); }
+async function saveSubtradeLine(jobId, jobName, lineIndex){
+  const items = [...getLocalLineItems(jobId)];
+  const existing = lineIndex != null ? items[lineIndex] : null;
+  const kind = existing ? (existing.stKind === 'budget' ? 'budget' : 'materials') : ((document.getElementById('st-kind') || {}).value || 'budget');
+  const stName = ((document.getElementById('st-name') || {}).value || '').trim();
+  if(!stName){ showToast('Subtrade name required', 'red'); return; }
+  let row;
+  if(kind === 'budget'){
+    const b = parseFloat((document.getElementById('st-budget') || {}).value);
+    if(isNaN(b) || b < 0){ showToast('Enter the budget', 'red'); return; }
+    let mk = parseFloat((document.getElementById('st-markup') || {}).value);
+    if(isNaN(mk)) mk = 10;
+    if(mk < 0 || mk > 100){ showToast('Markup must be 0–100%', 'red'); return; }
+    const task = ((document.getElementById('st-task') || {}).value || '').trim() || stName;
+    row = {isSubtrade: true, stKind: 'budget', stName, stBudget: Math.round(b * 100) / 100, stMarkup: mk, stTask: task, amount: 0, desc: stName + ' — subtrade budget'};
+    const dupe = items.findIndex((x, i) => i !== lineIndex && isSubtradeBudgetLine(x) && (x.stName || '').trim().toLowerCase() === stName.toLowerCase());
+    if(dupe !== -1){
+      if(!confirm(stName + ' already has a budget line. Replace it?')) return;
+      items[dupe] = row;
+      if(lineIndex != null) items.splice(lineIndex, 1);
+      lineIndex = null; row = null;
+    }
+  } else {
+    const a = parseFloat((document.getElementById('st-amt') || {}).value);
+    if(isNaN(a) || a < 0){ showToast('Enter the amount', 'red'); return; }
+    const desc = ((document.getElementById('st-desc') || {}).value || '').trim() || stName + ' material';
+    row = {isSubtrade: true, stKind: 'materials', stName, desc, amount: Math.round(a * 100) / 100};
+    if(existing && existing.status) row.status = existing.status;
+  }
+  try {
+    if(row){ if(lineIndex != null) items[lineIndex] = row; else items.push(row); }
+    await saveLineItems(jobId, jobName, items);
+    closeSubtradeModal();
+    showToast('Saved', 'green');
+    fetchJobCost();
+  } catch(err){
+    console.warn('saveSubtradeLine:', err);
+    showToast('Save failed: ' + err.message, 'red');
+  }
+}
+async function removeSubtradeLine(jobId, jobName, lineIndex){
+  const items = [...getLocalLineItems(jobId)];
+  const li = items[lineIndex];
+  if(!li){ showToast('Not found', 'red'); return; }
+  const msg = li.stKind === 'budget'
+    ? 'Delete the budget for ' + (li.stName || 'this subtrade') + '? Its purchases stay as materials on the job.'
+    : 'Delete this purchase?';
+  if(!confirm(msg)) return;
+  try {
+    items.splice(lineIndex, 1);
+    await saveLineItems(jobId, jobName, items);
+    showToast('Deleted', 'green');
+    fetchJobCost();
+  } catch(err){
+    console.warn('removeSubtradeLine:', err);
+    showToast('Delete failed: ' + err.message, 'red');
+  }
+}
+// Expanded Job Cost card section
+function renderSubtradeSection(jobId, jobName, ST, isOpen){
+  const $$ = n => (n < 0 ? '−$' : '$') + Math.abs(Math.round(n)).toLocaleString();
+  const jn = escHtml(jobName || '').replace(/'/g, "\\'");
+  let body = '';
+  ST.list.forEach(g => {
+    const nEsc = escHtml(g.name).replace(/'/g, "\\'");
+    const toGoCol = g.hrsToGo < 0 ? 'var(--red)' : g.hrsToGo < 2 ? 'var(--amber)' : 'var(--green)';
+    body += '<div style="padding:7px 10px;border-bottom:1px solid var(--border);">'
+      + '<div style="display:flex;align-items:center;gap:6px;">'
+      + '<span style="flex:1;min-width:0;color:var(--text);font-size:11px;font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">' + escHtml(g.name) + '</span>'
+      + '<span style="font-family:\'Bebas Neue\',sans-serif;font-size:15px;color:' + ST_TEAL + ';">' + (g.budgetIndex != null ? $$(g.budget) : 'no budget') + '</span>'
+      + (g.budgetIndex != null ? '<button onclick="event.stopPropagation();openSubtradeModal(\'' + jobId + '\',\'' + jn + '\',' + g.budgetIndex + ')" title="Edit budget" style="background:none;border:none;color:var(--text3);font-size:11px;padding:0 2px;cursor:pointer;">✎</button>' : '')
+      + '</div>';
+    if(g.budgetIndex != null){
+      body += '<div style="font-size:10px;color:var(--text3);margin-top:3px;line-height:1.5;">'
+        + $$(g.budget) + ' − ' + g.markup + '% markup = ' + $$(g.working)
+        + (g.mat > 0 ? ' − ' + $$(g.mat) + ' bought = ' + $$(g.leftAfterMat) : '')
+        + ' → <b style="color:var(--text2)">' + g.hrsAvail.toFixed(1) + 'h</b> at $' + ST.rate.toFixed(2) + '/hr</div>'
+        + '<div style="font-size:11px;margin-top:2px;">Logged <b>' + g.hrs.toFixed(1) + 'h</b>'
+        + (g.task ? ' <span style="color:var(--text3);font-size:9px;">on "' + escHtml(g.task) + '"</span>' : '')
+        + ' · <span style="color:' + toGoCol + ';font-weight:600;">' + (g.hrsToGo < 0 ? Math.abs(g.hrsToGo).toFixed(1) + 'h over' : g.hrsToGo.toFixed(1) + 'h to go') + '</span>'
+        + ' <span style="color:var(--text3);font-size:10px;">(' + $$(g.left) + ' left)</span></div>';
+    }
+    g.purchases.forEach(p => {
+      body += '<div style="display:flex;align-items:center;gap:5px;padding:3px 0 0 10px;font-size:11px;">'
+        + '<span onclick="event.stopPropagation();openSubtradeModal(\'' + jobId + '\',\'' + jn + '\',' + p.lineIndex + ')" style="flex:1;min-width:0;color:var(--text2);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;cursor:pointer;">' + escHtml(p.desc) + ' <span style="color:var(--text3);font-size:9px;">mat</span></span>'
+        + '<span style="color:var(--text2);">' + $$(p.amount) + '</span>'
+        + '<button onclick="event.stopPropagation();removeSubtradeLine(\'' + jobId + '\',\'' + jn + '\',' + p.lineIndex + ')" title="Delete" style="background:none;border:none;color:var(--text3);font-size:13px;padding:0 2px;cursor:pointer;line-height:1;">✕</button></div>';
+    });
+    body += '<div style="padding-top:4px;"><button onclick="event.stopPropagation();openSubtradeModal(\'' + jobId + '\',\'' + jn + '\',null,\'materials\',\'' + nEsc + '\')" style="background:none;border:1px solid var(--border2);color:var(--text2);font-family:\'DM Sans\',sans-serif;font-size:10px;padding:3px 7px;border-radius:3px;cursor:pointer;">+ purchase</button></div>'
+      + '</div>';
+  });
+  return '<div class="jc-net-block" style="display:' + (isOpen ? 'block' : 'none') + ';">'
+    + '<div style="border-top:1px solid var(--border);background:rgba(45,212,191,0.05);">'
+    + '<div style="display:flex;justify-content:space-between;align-items:baseline;padding:8px 10px 4px;">'
+    + '<span style="font-size:10px;color:' + ST_TEAL + ';text-transform:uppercase;letter-spacing:1px;font-weight:600;">Subtrades</span>'
+    + '<span style="font-size:9px;color:var(--text3);">priced as a sub · done yourself</span></div>'
+    + body
+    + '<div style="padding:6px 10px;border-bottom:1px solid var(--border);">'
+    + '<button onclick="event.stopPropagation();openSubtradeModal(\'' + jobId + '\',\'' + jn + '\',null,\'budget\')" style="background:rgba(45,212,191,0.15);border:1px solid ' + ST_TEAL + ';color:' + ST_TEAL + ';font-family:\'DM Sans\',sans-serif;font-size:11px;font-weight:600;padding:5px 9px;border-radius:3px;cursor:pointer;">+ Subtrade</button></div>'
+    + (ST.count ? '' : '<div style="padding:0 10px 8px;font-size:9px;color:var(--text3);">Add the subtrade amount from the cost breakdown (e.g. laminate tops, locks). It comes out of the materials estimate into its own row, with hours left worked out at this job\'s rate.</div>')
     + '</div></div>';
 }
 
