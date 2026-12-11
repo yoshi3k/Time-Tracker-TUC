@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no">
-<title>TUC Daily Log v10.29</title>
+<title>TUC Daily Log v10.30</title>
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
@@ -2059,6 +2059,46 @@ async function addJobInline(targetSelectId){
   }
 }
 
+// Settings → ▦ on a job: put it in a project, take it out, or mark it as the
+// project's shared-costs job. Only the two project columns are written. (v10.30)
+async function setJobProject(jobId){
+  const job = (catalog.jobs || []).find(j => j.id === jobId);
+  if(!job) return;
+  const headers = {'apikey':SB_KEY,'Authorization':'Bearer '+SB_KEY,'Content-Type':'application/json'};
+  let cur = null;
+  try {
+    const r = await fetch(`${SB_URL}/rest/v1/tuc_jobs_meta?job_id=eq.${encodeURIComponent(jobId)}&select=job_id,project,project_shared&limit=1`, {headers});
+    if(r.ok){ const rows = await r.json(); cur = rows[0] || null; }
+  } catch(e){}
+  const raw = prompt('Project for "' + job.name + '"\n\nJobs with the same project name roll up into one card on Jobs and Job Cost. Leave blank to take it out of a project.',
+    (cur && cur.project) || '');
+  if(raw === null) return;
+  const project = raw.trim() || null;
+  const shared = !!project && confirm('Is "' + job.name + '" the SHARED costs job for ' + project + '?\n\n'
+    + 'OK = shared — lumped materials, hardware and batched time, spread across the other jobs by their estimates\n'
+    + 'Cancel = a regular space with its own estimate');
+  try {
+    let r;
+    if(cur){
+      r = await fetch(`${SB_URL}/rest/v1/tuc_jobs_meta?job_id=eq.${encodeURIComponent(jobId)}`, {
+        method:'PATCH', headers:{...headers, 'Prefer':'return=minimal'},
+        body: JSON.stringify({project, project_shared: shared, updated_at: new Date().toISOString()})
+      });
+    } else {
+      if(!project) { showToast('Not in a project', 'amber'); return; }
+      r = await fetch(`${SB_URL}/rest/v1/tuc_jobs_meta`, {
+        method:'POST', headers:{...headers, 'Prefer':'return=minimal'},
+        body: JSON.stringify({job_id: jobId, job_name: job.name, project, project_shared: shared})
+      });
+    }
+    if(!r.ok) throw new Error(r.status + ' ' + (await r.text()).substring(0,100));
+    showToast(project ? '"' + job.name + '" → ' + project + (shared ? ' (shared)' : '') : '"' + job.name + '" removed from its project', 'green');
+  } catch(err){
+    showToast('Save failed: ' + err.message, 'red');
+    console.warn('setJobProject:', err);
+  }
+}
+
 // ─── JOB RENAME + NAME-DRIFT GUARD ───────────────────────────
 // job_name is denormalized onto tuc_job_tasks / tuc_jobs_meta / tuc_job_actuals as a
 // snapshot taken at write time. Renaming a job without updating those snapshots is what
@@ -2436,6 +2476,7 @@ function renderCatalogSettings() {
               $${ohLock.locked ? Math.round(ohLock.stored) : 'OH'}
             </button>${ohLock.prev != null ? `
             <button class="catalog-item-del" onclick="revertOverheadLock('${item.id}')" title="Undo the last rate change" style="color:var(--text3);">↺</button>` : ''}
+            <button class="catalog-item-del" onclick="setJobProject('${item.id}')" title="Group into a project (rolls up on Jobs and Job Cost)" style="color:var(--text2);">▦</button>
             <button class="catalog-item-del" onclick="renameJob('${item.id}')" title="Rename job (syncs name everywhere)" style="color:var(--amber);">✎</button>
             <button class="catalog-item-del" onclick="deleteCatalogItem('job','${item.id}','${escHtml(item.name)}')" title="Remove">✕</button>
           </div>`;
@@ -2756,7 +2797,7 @@ function syncExtraReasonRow(which){
 
 // ─── STATE ────────────────────────────────────────────────────
 const LS_KEY  = 'tucDailyLogV4';
-const APP_VER = '10.29';
+const APP_VER = '10.30';
 let state = { entries:[], notes:[], localModified:0, burnPerDay:494, revenuePerHr:170,
   monthlyOverheadBurn:11874, productionHrsPerDay:5.34, productionRate:37.69, workingDaysPerMonth:21.7,
   helperEntries:[], helpers:[], helperPayPeriod:{frequency:'biweekly', anchorDate:'2026-01-05'}, holidays:[] };
@@ -6372,7 +6413,7 @@ async function fetchJobSummary(){
       sbFetchAllRows(`${SB_URL}/rest/v1/tuc_job_tasks?order=job_name,phase,task_name&select=*,est_rate,qty_est`,{
         headers:{'apikey':SB_KEY,'Authorization':'Bearer '+SB_KEY}
       }),
-      fetch(`${SB_URL}/rest/v1/tuc_jobs_meta?select=job_id,job_name,shop_hrs_est,install_hrs_est,total_hrs_est,gross_profit,gp_per_hr,job_value,materials,sheet_url&limit=500`,{
+      fetch(`${SB_URL}/rest/v1/tuc_jobs_meta?select=job_id,job_name,shop_hrs_est,install_hrs_est,total_hrs_est,gross_profit,gp_per_hr,job_value,materials,sheet_url,project,project_shared&limit=500`,{
         headers:{'apikey':SB_KEY,'Authorization':'Bearer '+SB_KEY}
       }),
       fetch(`${SB_URL}/rest/v1/tuc_job_actuals?select=job_id,line_items&limit=2000`,{
@@ -6676,6 +6717,7 @@ async function fetchJobSummary(){
     __jobsCompletedWrapper.className = 'completed-list';
     __jobsCompletedWrapper.style.display = completedSectionOpen.has('jobs') ? 'block' : 'none';
     __jobsCompletedWrapper.style.marginTop = '8px';
+    const __pgJobs = new Map();   // project name -> group (v10.30)
     sortedJobs.forEach(job=>{
       const card = document.createElement('div');
       card.className = 'job-card';
@@ -7017,6 +7059,24 @@ async function fetchJobSummary(){
         </div>
         </div>
         </div>`;
+      // v10.30: members of a project go inside one group card. The group takes the
+      // list position of its first member (completed jobs sort last, so a group only
+      // lands in Completed when every member is completed).
+      const __proj = projectNameOf(meta);
+      if(__proj){
+        let g = __pgJobs.get(__proj);
+        if(!g){
+          g = makeJobsProjectGroup(__proj);
+          __pgJobs.set(__proj, g);
+          if(__jobIsCompleted){ __jobsCompletedWrapper.appendChild(g.card); __jobsCompleteCount += 1; }
+          else el.appendChild(g.card);
+        }
+        if(meta && meta.project_shared) card.dataset.pgShared = '1';
+        g.members.appendChild(card);
+        g.items.push({scope:scopeActual, est:headerEst, instAct:installActualAll, instEst:installEst,
+          shopAct:shopActualAll, shopEst:shopEst, shared:!!(meta && meta.project_shared)});
+        return;
+      }
       if(__jobIsCompleted){
         __jobsCompletedWrapper.appendChild(card);
         __jobsCompleteCount += 1;
@@ -7024,6 +7084,7 @@ async function fetchJobSummary(){
         el.appendChild(card);
       }
     });
+    __pgJobs.forEach(fillJobsProjectGroup);
     if(__jobsCompleteCount > 0){
       const jobsOpen = completedSectionOpen.has('jobs');
       const toggleEl = document.createElement('div');
@@ -7916,6 +7977,12 @@ async function fetchJobCost(){
     __jcCompletedWrapper.className = 'completed-list';
     __jcCompletedWrapper.style.display = completedSectionOpen.has('jobcost') ? 'block' : 'none';
     __jcCompletedWrapper.style.marginTop = '8px';
+    // v10.30: project groups — allocation of each project's shared job across its units
+    const __pgPlan = buildProjectAllocPlan(metaRows, {
+      actualsFor: id => actuals[id] || null,
+      isVoided: id => { const j = (catalog.jobs || []).find(x => x.id === id); return !!(j && j.status === 'voided'); }
+    });
+    const __pgJc = new Map();
     metaRows.forEach(meta=>{
       const jobId = meta.job_id;
       const __jcIsCompleted = !!jcCompleted[jobId];
@@ -7984,7 +8051,10 @@ async function fetchJobCost(){
       const _actualMatCombinedJC = M.materials.actualTotal;
       const estNet = M.net.est;
       // Card convention: show no Actual Net until at least one material line exists
-      const actualNet = (actualMaterials!=null || finishingMaterialsSpent > 0) ? M.net.actual : null;
+      // v10.30: a project unit carries its slice of the shared job (zero otherwise)
+      const __jcAlloc = __pgPlan.alloc[jobId] || {mat:0, wage:0, oh:0, total:0};
+      const __jcIsShared = __pgPlan.sharedIds.has(jobId);
+      const actualNet = (actualMaterials!=null || finishingMaterialsSpent > 0 || __jcAlloc.mat > 0) ? M.net.actual - __jcAlloc.total : null;
       const netVariance = actualNet!=null ? actualNet - estNet : null;
       const gpVariance = actualGP!=null ? actualGP - estGP : null;
       // Main-only hours variance for the display row
@@ -8037,8 +8107,8 @@ async function fetchJobCost(){
       const hrVarianceGP = hrVariance!=null ? Math.round(hrVariance*gpPerHr) : null;
 
       // Status
-      const statusLabel = actualNet!=null ? (actualNet>=estNet?'On Track':'At Risk') : 'In Progress';
-      const statusCls = actualNet!=null ? (actualNet>=estNet?'profit':'loss') : 'pending';
+      const statusLabel = __jcIsShared ? 'Shared' : actualNet!=null ? (actualNet>=estNet?'On Track':'At Risk') : 'In Progress';
+      const statusCls = __jcIsShared ? 'pending' : actualNet!=null ? (actualNet>=estNet?'profit':'loss') : 'pending';
 
       // Sheet URL
       const sheetUrl = meta.sheet_url||null;
@@ -8053,7 +8123,7 @@ async function fetchJobCost(){
           <span class="jc-name">${escHtml(jobName)}</span>
           ${sheetUrl?`<a href="${sheetUrl}" target="_blank" onclick="event.stopPropagation()" style="background:var(--green-dim);border:1px solid var(--green);color:var(--green);font-family:'DM Sans',sans-serif;font-size:11px;font-weight:600;padding:4px 12px;border-radius:4px;text-decoration:none;white-space:nowrap;flex-shrink:0;">Estimate</a>`:''}
           ${sheetUrl?`<button onclick="event.stopPropagation();pushJobToSheet(this.dataset.pushJobid,this.dataset.pushJobname)" data-push-jobid="${jobId}" data-push-jobname="${escHtml(jobName||'')}" title="Push job cost + task breakdown to the estimate sheet (creates/overwrites 'TUC Summary' and 'TUC Task Breakdown' tabs)" style="background:var(--amber-dim);border:1px solid var(--amber);color:var(--amber);font-family:'DM Sans',sans-serif;font-size:11px;font-weight:600;padding:4px 10px;border-radius:4px;white-space:nowrap;flex-shrink:0;cursor:pointer;">↑ Sheet</button>`:''}
-          ${(__jcSynthetic.has(jobId) || (!(jobValue>0) && !(estHrs>0))) ? `<button onclick="event.stopPropagation();openJobSetupModal(this.dataset.setupJobid,this.dataset.setupJobname)" data-setup-jobid="${jobId}" data-setup-jobname="${escHtml(jobName||'')}" title="No estimate on file — set the contract value, materials budget and estimated hours so this job can be costed" style="background:var(--amber-dim);border:1px solid var(--amber);color:var(--amber);font-family:'DM Sans',sans-serif;font-size:11px;font-weight:600;padding:4px 10px;border-radius:4px;white-space:nowrap;flex-shrink:0;cursor:pointer;">✎ Set Up</button>` : ''}
+          ${(!__jcIsShared && (__jcSynthetic.has(jobId) || (!(jobValue>0) && !(estHrs>0)))) ? `<button onclick="event.stopPropagation();openJobSetupModal(this.dataset.setupJobid,this.dataset.setupJobname)" data-setup-jobid="${jobId}" data-setup-jobname="${escHtml(jobName||'')}" title="No estimate on file — set the contract value, materials budget and estimated hours so this job can be costed" style="background:var(--amber-dim);border:1px solid var(--amber);color:var(--amber);font-family:'DM Sans',sans-serif;font-size:11px;font-weight:600;padding:4px 10px;border-radius:4px;white-space:nowrap;flex-shrink:0;cursor:pointer;">✎ Set Up</button>` : ''}
           <button onclick="event.stopPropagation();copyJobAiSummary(this.dataset.jobid,this.dataset.jobname)" data-jobid="${jobId}" data-jobname="${escHtml(jobName||'')}" title="Copy detailed AI prompt with job analysis for pasting into ChatGPT/Claude" style="background:none;border:1px solid #a855f7;color:#a855f7;font-family:'DM Sans',sans-serif;font-size:11px;font-weight:600;padding:4px 10px;border-radius:4px;white-space:nowrap;flex-shrink:0;cursor:pointer;">🧠 AI</button>
           <button onclick="event.stopPropagation();exportJobToCSV(this.dataset.jobid,this.dataset.jobname)" data-jobid="${jobId}" data-jobname="${escHtml(jobName||'')}" title="Export job data to CSV" style="background:none;border:1px solid var(--border2);color:var(--text2);font-family:'DM Sans',sans-serif;font-size:11px;font-weight:600;padding:4px 10px;border-radius:4px;white-space:nowrap;flex-shrink:0;cursor:pointer;">CSV</button>
           <span class="jc-status ${statusCls}">${statusLabel}</span>
@@ -8064,8 +8134,9 @@ async function fetchJobCost(){
           // expanded view and running total, so the three can no longer disagree.
           const totalActualHrs = M.hours.total;
           const helperCostVal = M.labour.helperCost;
-          const combinedMaterialsActual = (actualMaterials !== null || finishingMaterialsSpent > 0)
-            ? M.materials.actualTotal
+          const __al = __jcAlloc;   // v10.30: shared-job slice, zero for ungrouped jobs
+          const combinedMaterialsActual = (actualMaterials !== null || finishingMaterialsSpent > 0 || __al.mat > 0)
+            ? M.materials.actualTotal + __al.mat
             : null;
           // Labour row = your production wage on all hours + helper cost (overhead shown separately)
           // Est labour/OH cover your OWN scope only — hours handed to a sub are
@@ -8088,23 +8159,23 @@ async function fetchJobCost(){
           const splitFin = finBudget > 0;
           const yourLabourEst = M.hours.estOwn * M.rates.prod;
           const yourLabourActual = M.labour.mainWage + helperCostVal
-            + (splitFin ? 0 : M.labour.finWage);
+            + (splitFin ? 0 : M.labour.finWage) + __al.wage;
           const ohRate = M.rates.overhead;
           const ohEst = M.hours.estOwn * ohRate;
-          const ohActual = M.labour.mainOh + (splitFin ? 0 : M.labour.finOh);
+          const ohActual = M.labour.mainOh + (splitFin ? 0 : M.labour.finOh) + __al.oh;
           const matEstRow = splitFin ? M.materials.estMain : M.materials.estTotal;
           const matActRow = combinedMaterialsActual === null ? null
-            : (splitFin ? M.materials.spentMainAll : combinedMaterialsActual);
+            : (splitFin ? M.materials.spentMainAll + __al.mat : combinedMaterialsActual);
           const finNote = splitFin ? ', excl. finishing' : '';
           const subCommittedVal = M.subs ? M.subs.committed : 0;
           // Rows now read: main materials + main labour + main OH + finishing + subs.
           // estMain + finBudget replaces estTotal so the column still sums to the same
           // number it did when materials carried finishing.
           const totalCostEst = matEstRow + yourLabourEst + ohEst + (splitFin ? finBudget : 0) + subCommittedVal;
-          const totalCostActual = (combinedMaterialsActual !== null) ? M.net.totalCost : null;
+          const totalCostActual = (combinedMaterialsActual !== null) ? M.net.totalCost + __al.total : null;
           const revExGstCollapse = M.revenue.revExGst;
           const netProfitEst = M.net.est;
-          const netProfitActual = (combinedMaterialsActual !== null) ? M.net.actual : null;
+          const netProfitActual = (combinedMaterialsActual !== null) ? M.net.actual - __al.total : null;
           // Colour helpers
           const isActive = !__jcIsCompleted && !__jcIsVoided;
           const activeTint = isActive ? 'opacity:0.9;' : '';
@@ -8212,6 +8283,11 @@ async function fetchJobCost(){
                 })()}
               </tbody>
             </table>
+            ${__al.total > 0.5 ? `<div style="font-size:10px;color:var(--text3);padding:6px 8px 0;line-height:1.4;">
+              Includes <span style="color:var(--amber)">${pgFmt(__al.mat)}</span> materials and <span style="color:var(--amber)">${pgFmt(__al.wage + __al.oh)}</span> labour from ${escHtml(__al.sharedName)}
+              — ${Math.round(__al.mShare*100)}% of the materials estimate, ${Math.round(__al.hShare*100)}% of the hours.</div>` : ''}
+            ${__jcIsShared ? `<div style="font-size:10px;color:var(--text3);padding:6px 8px 0;line-height:1.4;">
+              Shared costs for ${escHtml(projectNameOf(meta))}. Spread across the spaces by their estimates — judge the result on the ${escHtml(projectNameOf(meta))} card, not here.</div>` : ''}
           </div>`;
         })()}
         <div class="jc-body" style="display:${isOpen?'block':'none'};">
@@ -8749,6 +8825,21 @@ async function fetchJobCost(){
         })()}
         </div><!-- /jc-net-block -->
         </div>`;
+      // v10.30: project members go inside one group card (see the Jobs tab twin).
+      const __projJc = projectNameOf(meta);
+      if(__projJc){
+        let g = __pgJc.get(__projJc);
+        if(!g){
+          g = makeJcProjectGroup(__projJc);
+          __pgJc.set(__projJc, g);
+          if(__jcIsCompleted){ __jcCompletedWrapper.appendChild(g.card); __jcCompleteCount += 1; }
+          else el.appendChild(g.card);
+        }
+        if(__jcIsShared) card.dataset.pgShared = '1';
+        g.members.appendChild(card);
+        if(!__jcIsVoided) g.models.push({M, shared: __jcIsShared});
+        return;
+      }
       if(__jcIsCompleted){
         __jcCompletedWrapper.appendChild(card);
         __jcCompleteCount += 1;
@@ -8756,6 +8847,7 @@ async function fetchJobCost(){
         el.appendChild(card);
       }
     });
+    __pgJc.forEach(fillJcProjectGroup);
     if(__jcCompleteCount > 0){
       const jcOpen = completedSectionOpen.has('jobcost');
       const toggleEl = document.createElement('div');
@@ -8961,6 +9053,211 @@ function toggleCloseout(jobId){
   if(closeoutOpen.has(jobId)) closeoutOpen.delete(jobId);
   else closeoutOpen.add(jobId);
   fetchJobCost();
+}
+
+// ─── PROJECT GROUPS (v10.30) ─────────────────────────────────
+// A multi-space job priced as separate estimates (Kiwanis: five KP jobs) rolls up
+// into one card on Jobs and Job Cost. Membership is tuc_jobs_meta.project; one member
+// can be the project's shared-costs job (project_shared), where lumped materials,
+// hardware and batched labour are logged. The cost model is untouched: every member
+// is costed by jobCostModel exactly as before. The group card only sums them, and
+// each unit's card adds its slice of the shared job on top of its own figures —
+// materials by its share of the materials estimate, labour by its share of the
+// estimated hours — so the units still add up to the group total.
+const projectGroupOpen = new Set();   // 'jobs|<project>' / 'jc|<project>'
+function toggleProjectGroup(key, headerEl){
+  const card = headerEl.closest('.pg-card');
+  if(!card) return;
+  const body = card.querySelector('.pg-body');
+  const arrow = headerEl.querySelector('.pg-arrow');
+  const open = !projectGroupOpen.has(key);
+  if(open) projectGroupOpen.add(key); else projectGroupOpen.delete(key);
+  if(body) body.style.display = open ? 'block' : 'none';
+  if(arrow) arrow.textContent = open ? '▴' : '▾';
+}
+function projectNameOf(meta){
+  return meta && meta.project ? String(meta.project).trim() : '';
+}
+// opts.actualsFor(jobId) -> {line_items, finishing_budget}; opts.isVoided(jobId) -> bool
+function buildProjectAllocPlan(metaRows, opts){
+  const projects = {};
+  (metaRows || []).forEach(r => {
+    const name = projectNameOf(r);
+    if(!name) return;
+    if(!projects[name]) projects[name] = {name, units: [], shared: []};
+    if(r.project_shared) projects[name].shared.push(r);
+    else if(!(opts.isVoided && opts.isVoided(r.job_id))) projects[name].units.push(r);
+  });
+  const alloc = {};
+  const sharedIds = new Set();
+  Object.values(projects).forEach(p => {
+    let sMat = 0, sWage = 0, sOh = 0, sOther = 0;
+    p.shared.forEach(r => {
+      sharedIds.add(r.job_id);
+      const a = (opts.actualsFor && opts.actualsFor(r.job_id)) || {};
+      const S = jobCostModel(r.job_id, {
+        meta: r,
+        actualsRow: {line_items: Array.isArray(a.line_items) ? a.line_items : [], finishing_budget: a.finishing_budget || null},
+        basis: 'actual'
+      });
+      const mat = S.materials.actualTotal;
+      const wage = S.labour.mainWage + S.labour.finWage + S.labour.helperCost;
+      const oh = S.labour.mainOh + S.labour.finOh;
+      sMat += mat; sWage += wage; sOh += oh;
+      sOther += Math.max(0, S.net.totalCost - mat - wage - oh);   // subs etc. — rides with labour
+    });
+    p.sharedTotals = {mat: sMat, wage: sWage + sOther, oh: sOh};
+    const n = p.units.length;
+    if(!n) return;
+    const sumMat = p.units.reduce((s,r) => s + (parseFloat(r.materials) || 0), 0);
+    const sumHrs = p.units.reduce((s,r) => s + (parseFloat(r.total_hrs_est) || 0), 0);
+    const sharedName = p.shared.length === 1
+      ? (resolveJobNameById(p.shared[0].job_id, p.shared[0].job_name) || p.shared[0].job_name || 'Shared')
+      : p.name + ' shared';
+    p.units.forEach(r => {
+      const m = parseFloat(r.materials) || 0, h = parseFloat(r.total_hrs_est) || 0;
+      const mShare = sumMat > 0 ? m / sumMat : (sumHrs > 0 ? h / sumHrs : 1 / n);
+      const hShare = sumHrs > 0 ? h / sumHrs : mShare;
+      const a = {
+        project: p.name, sharedName, mShare, hShare,
+        mat: sMat * mShare,
+        wage: (sWage + sOther) * hShare,
+        oh: sOh * hShare
+      };
+      a.total = a.mat + a.wage + a.oh;
+      alloc[r.job_id] = a;
+    });
+  });
+  return {projects, alloc, sharedIds};
+}
+function pgFmt(n){ return n == null ? '—' : (n < 0 ? '−$' : '$') + Math.abs(Math.round(n)).toLocaleString(); }
+function pgStatCell(val, lbl, colour){
+  return '<div class="job-card-stat" style="min-width:38px;flex-shrink:0">'
+    + '<div class="job-card-stat-val" style="color:' + colour + '">' + val + '</div>'
+    + '<div class="job-card-stat-lbl">' + lbl + '</div></div>';
+}
+// Jobs tab: header with combined hours; body holds the install/shop split and the unit cards.
+function makeJobsProjectGroup(name){
+  const key = 'jobs|' + name;
+  const open = projectGroupOpen.has(key);
+  const card = document.createElement('div');
+  card.className = 'job-card pg-card';
+  card.style.borderColor = 'var(--amber)';
+  card.innerHTML =
+    '<div class="job-card-head pg-head" data-pgkey="' + escHtml(key) + '" onclick="toggleProjectGroup(this.dataset.pgkey, this)"></div>'
+    + '<div class="pg-body" style="display:' + (open ? 'block' : 'none') + ';">'
+    +   '<div class="pg-split"></div>'
+    +   '<div class="pg-members" style="padding:8px 8px 2px;"></div>'
+    + '</div>';
+  return {card, members: card.querySelector('.pg-members'), items: [], key, name};
+}
+function pgSharedLast(g){
+  g.members.querySelectorAll(':scope > [data-pg-shared="1"]').forEach(c => g.members.appendChild(c));
+}
+function fillJobsProjectGroup(g){
+  pgSharedLast(g);
+  const open = projectGroupOpen.has(g.key);
+  const sum = k => g.items.reduce((s,x) => s + (x[k] || 0), 0);
+  const logged = Math.round(sum('scope') * 10) / 10;
+  const est = Math.round(sum('est') * 10) / 10;
+  const left = est > 0 ? Math.round((est - logged) * 10) / 10 : null;
+  const pct = est > 0 && logged > 0 ? Math.round(logged / est * 100) : null;
+  const leftCol = left == null ? 'var(--text3)' : left < 0 ? 'var(--red)' : left > 0 ? 'var(--amber)' : 'var(--green)';
+  const pctCol = pct == null ? 'var(--text3)' : pct > 100 ? 'var(--red)' : 'var(--green)';
+  const units = g.items.filter(x => !x.shared).length;
+  g.card.querySelector('.pg-head').innerHTML =
+    '<span class="job-card-name">' + escHtml(g.name)
+    + '<span style="display:block;font-family:\'DM Sans\',sans-serif;font-size:9px;letter-spacing:1px;color:var(--text3);margin-top:2px;">'
+    + units + ' SPACES <span class="pg-arrow">' + (open ? '▴' : '▾') + '</span></span></span>'
+    + pgStatCell(logged.toFixed(1) + 'h', 'Logged', 'var(--green)')
+    + pgStatCell(est > 0 ? est.toFixed(1) + 'h' : '—', 'Est', 'var(--text2)')
+    + pgStatCell(left != null ? (left < 0 ? '−' + Math.abs(left).toFixed(1) : left.toFixed(1)) + 'h' : '—', left != null && left < 0 ? 'Over' : 'Left', leftCol)
+    + pgStatCell(pct != null ? (pct > 100 ? '▲' : '▼') + Math.abs(pct - 100) + '%' : '—', '%', pctCol);
+  const iA = sum('instAct'), iE = sum('instEst'), sA = sum('shopAct'), sE = sum('shopEst');
+  const col = (a, e) => !(e > 0) ? (a > 0 ? 'var(--green)' : 'var(--text3)') : a / e > 1.15 ? 'var(--red)' : a / e > 1 ? 'var(--amber)' : 'var(--green)';
+  const box = (lbl, a, e, last) => '<div style="flex:1;padding:6px 10px;' + (last ? '' : 'border-right:1px solid var(--border);') + '">'
+    + '<div style="font-size:9px;color:var(--text3);text-transform:uppercase;letter-spacing:0.8px;margin-bottom:2px;">' + lbl + ' · combined</div>'
+    + '<div style="font-family:\'Bebas Neue\',sans-serif;font-size:14px;color:' + col(a, e) + '">' + a.toFixed(1) + 'h '
+    + '<span style="font-size:10px;color:var(--text3);font-family:\'DM Sans\',sans-serif">' + (e > 0 ? '/ ' + e.toFixed(1) + 'h' : '') + '</span></div></div>';
+  g.card.querySelector('.pg-split').innerHTML =
+    '<div style="display:flex;border-bottom:1px solid var(--border);">' + box('Install', iA, iE) + box('Shop', sA, sE, true) + '</div>';
+}
+// Job Cost tab: header + combined cost table (always visible); body holds the unit cards.
+function makeJcProjectGroup(name){
+  const key = 'jc|' + name;
+  const open = projectGroupOpen.has(key);
+  const card = document.createElement('div');
+  card.className = 'jc-card pg-card';
+  card.style.borderColor = 'var(--amber)';
+  card.innerHTML =
+    '<div class="jc-header pg-head" data-pgkey="' + escHtml(key) + '" onclick="toggleProjectGroup(this.dataset.pgkey, this)"></div>'
+    + '<div class="pg-summary"></div>'
+    + '<div class="pg-body" style="display:' + (open ? 'block' : 'none') + ';padding:8px 8px 2px;">'
+    +   '<div class="pg-members"></div>'
+    + '</div>';
+  return {card, members: card.querySelector('.pg-members'), models: [], key, name};
+}
+function fillJcProjectGroup(g){
+  pgSharedLast(g);
+  const open = projectGroupOpen.has(g.key);
+  const Ms = g.models;
+  const sum = f => Ms.reduce((s,x) => s + (f(x.M) || 0), 0);
+  const value = sum(M => M.revenue.jobValue);
+  const matEst = sum(M => M.materials.estTotal);
+  const matAct = sum(M => M.materials.actualTotal);
+  const labEst = sum(M => M.hours.estOwn * M.rates.prod);
+  const labAct = sum(M => M.labour.mainWage + M.labour.finWage + M.labour.helperCost);
+  const ohEst = sum(M => M.hours.estOwn * M.rates.overhead);
+  const ohAct = sum(M => M.labour.mainOh + M.labour.finOh);
+  const subs = sum(M => M.subs ? M.subs.committed : 0);
+  const totEst = matEst + labEst + ohEst + subs;
+  const totAct = sum(M => M.net.totalCost);
+  const netEst = sum(M => M.net.est);
+  const netAct = sum(M => M.net.actual);
+  const hrsEst = sum(M => M.hours.estOwn);
+  const hrsAct = sum(M => M.hours.total + (M.hours.helper || 0));
+  // Same convention as a single card: no actual net until a material line exists.
+  const hasAct = Ms.some(x => x.M.materials.hasAny);
+  const units = Ms.filter(x => !x.shared).length;
+  const shared = Ms.filter(x => x.shared);
+  g.card.querySelector('.pg-head').innerHTML =
+    '<span class="jc-name">' + escHtml(g.name) + '</span>'
+    + '<span style="font-size:9px;letter-spacing:1px;color:var(--text3);white-space:nowrap;">' + units + ' SPACES'
+    + (shared.length ? ' + SHARED' : '') + ' <span class="pg-arrow">' + (open ? '▴' : '▾') + '</span></span>';
+  const row = (label, note, est, act, isProfit) => {
+    const has = act != null;
+    const v = has ? act - est : null;
+    let vCol = 'var(--text3)';
+    if(v != null && Math.abs(v) >= 1) vCol = (isProfit ? v > 0 : v < 0) ? 'var(--green)' : 'var(--red)';
+    const shown = v == null ? '—' : ((isProfit ? v : -v) >= 0 ? '+$' : '−$') + Math.abs(Math.round(v)).toLocaleString();
+    const actCol = !has ? 'var(--text3)' : isProfit ? (act >= 0 ? 'var(--green)' : 'var(--red)') : 'var(--text)';
+    return '<tr style="border-top:1px solid var(--border);">'
+      + '<td style="padding:6px 8px;color:var(--text2);font-size:12px;">' + label + (note ? '<span style="color:var(--text3);font-size:9px;margin-left:4px;">' + note + '</span>' : '') + '</td>'
+      + '<td style="padding:6px 8px;text-align:right;color:var(--text2);font-family:\'Bebas Neue\',sans-serif;font-size:13px;">' + pgFmt(est) + '</td>'
+      + '<td style="padding:6px 8px;text-align:right;font-family:\'Bebas Neue\',sans-serif;font-size:14px;color:' + actCol + ';">'
+      + (has ? pgFmt(act) : '<span style="color:var(--amber);font-size:11px;font-style:italic;">so far</span>') + '</td>'
+      + '<td style="padding:6px 8px;text-align:right;font-size:11px;font-weight:600;color:' + vCol + ';">' + shown + '</td></tr>';
+  };
+  const th = s => '<th style="padding:4px 8px;text-align:right;font-size:9px;color:var(--text3);text-transform:uppercase;letter-spacing:0.8px;font-weight:400;">' + s + '</th>';
+  g.card.querySelector('.pg-summary').innerHTML =
+    '<div style="padding:10px 12px 8px;">'
+    + '<div style="display:flex;justify-content:space-between;align-items:baseline;margin-bottom:6px;">'
+    +   '<div style="font-size:10px;color:var(--text3);text-transform:uppercase;letter-spacing:0.8px;">Combined value <span style="font-size:9px;">(incl GST)</span></div>'
+    +   '<div style="font-family:\'Bebas Neue\',sans-serif;font-size:20px;color:var(--amber);">$' + Math.round(value).toLocaleString() + '</div>'
+    + '</div>'
+    + '<table style="width:100%;border-collapse:collapse;"><thead><tr style="border-bottom:1px solid var(--border);">'
+    +   '<th></th>' + th('Est') + th('Actual') + th('Variance') + '</tr></thead><tbody>'
+    + row('Materials', 'all spaces + shared', matEst, hasAct ? matAct : null, false)
+    + row('Labour', 'you + helper', labEst, labAct > 0 ? labAct : null, false)
+    + row('Overhead', '', ohEst, ohAct > 0 ? ohAct : null, false)
+    + (subs > 0 ? row('Subcontractors', '', subs, subs, false) : '')
+    + row('<b>Total Cost</b>', '', totEst, hasAct ? totAct : null, false)
+    + row('<b>Net Profit</b>', '(ex-GST)', netEst, hasAct ? netAct : null, true)
+    + '</tbody></table>'
+    + '<div style="display:flex;justify-content:space-between;font-size:10px;color:var(--text3);padding:6px 8px 0;">'
+    +   '<span>Hours ' + hrsAct.toFixed(1) + ' of ' + hrsEst.toFixed(1) + ' est</span>'
+    +   '<span>Tap the header for each space</span>'
+    + '</div></div>';
 }
 
 // Completed jobs collapsible section state — keyed by tab name
