@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no">
-<title>TUC Daily Log v10.26</title>
+<title>TUC Daily Log v10.27</title>
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
@@ -1275,6 +1275,29 @@ const REVENUE_RATE = 170; // $/hr — labour revenue per production hour (from j
 // ─── SUPABASE ─────────────────────────────────────────────────
 const SB_URL   = 'https://uvzgmtcuvalhforgldqd.supabase.co';
 const SB_KEY   = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InV2emdtdGN1dmFsaGZvcmdsZHFkIiwicm9sZSI6ImFub24iLCJpYXQiOjE3NzQ0MTAyMTIsImV4cCI6MjA4OTk4NjIxMn0.0cjlapIfLg9042t1yy26J3c3VvXtCRt5hWu8SsZWuXQ';
+
+// ─── PAGED READS (v10.27) ────────────────────────────────────
+// Supabase returns at most 1000 rows per request whatever `limit` says. When
+// tuc_job_tasks passed 1000 rows (1111 on 11 Dec) every read of the whole table
+// silently lost the tail: Walsh sorted last and showed no tasks at all, and
+// Capacity lost ~110 rows at random. This reads page by page until a short page
+// and hands back an ordinary Response, so call sites keep their r.ok / r.json().
+// `id` is appended to the order so pages can't overlap or skip rows.
+async function sbFetchAllRows(url, opts){
+  const PAGE = 1000;
+  const hasOrder = /[?&]order=/.test(url);
+  const base = hasOrder ? url.replace(/([?&]order=[^&]*)/, '$1,id') : url + (url.includes('?') ? '&' : '?') + 'order=id';
+  const all = [];
+  for(let offset = 0; offset < 200000; offset += PAGE){
+    const r = await fetch(base + '&limit=' + PAGE + '&offset=' + offset, opts);
+    if(!r.ok) return r;   // hand the failure back exactly as a plain fetch would
+    const rows = await r.json();
+    if(!Array.isArray(rows)) return new Response(JSON.stringify(rows), {status:200, headers:{'Content-Type':'application/json'}});
+    all.push(...rows);
+    if(rows.length < PAGE) break;
+  }
+  return new Response(JSON.stringify(all), {status:200, headers:{'Content-Type':'application/json'}});
+}
 const SB_TABLE = 'tuc_time_tracker';
 
 // ─── TRUNCATION GUARD ────────────────────────────────────────────
@@ -2110,7 +2133,11 @@ async function repairNameDrift(){
     (catalog.jobs||[]).forEach(j=>{ canonical[j.id] = j.name; });
     const drift = [];
     for(const table of NAME_SNAPSHOT_TABLES){
-      const r = await fetch(`${SB_URL}/rest/v1/${table}?select=job_id,job_name&limit=5000`,{headers});
+      // v10.27: tuc_job_tasks is past Supabase's 1000-row cap, so page it. The other two
+      // tables have no `id` column to page on and are nowhere near the cap.
+      const r = table === 'tuc_job_tasks'
+        ? await sbFetchAllRows(`${SB_URL}/rest/v1/${table}?select=job_id,job_name`,{headers})
+        : await fetch(`${SB_URL}/rest/v1/${table}?select=job_id,job_name&limit=5000`,{headers});
       if(!r.ok) continue;
       const rows = await r.json();
       const bad = {};
@@ -2724,7 +2751,7 @@ function syncExtraReasonRow(which){
 
 // ─── STATE ────────────────────────────────────────────────────
 const LS_KEY  = 'tucDailyLogV4';
-const APP_VER = '10.26';
+const APP_VER = '10.27';
 let state = { entries:[], notes:[], localModified:0, burnPerDay:494, revenuePerHr:170,
   monthlyOverheadBurn:11874, productionHrsPerDay:5.34, productionRate:37.69, workingDaysPerMonth:21.7,
   helperEntries:[], helpers:[], helperPayPeriod:{frequency:'biweekly', anchorDate:'2026-01-05'}, holidays:[] };
@@ -4724,7 +4751,7 @@ async function copyFullSummary(){
   // Fetch job task detail from Supabase for AI summary
   let jobTaskLines = '  (fetching…)';
   try {
-    const jtRes = await fetch(`${SB_URL}/rest/v1/tuc_job_tasks?order=job_name,phase,task_name&limit=5000&select=job_id,job_name,phase,task_name,actual_hrs,est_hrs,est_rate,qty_total,unit,unplanned`,{
+    const jtRes = await sbFetchAllRows(`${SB_URL}/rest/v1/tuc_job_tasks?order=job_name,phase,task_name&select=job_id,job_name,phase,task_name,actual_hrs,est_hrs,est_rate,qty_total,unit,unplanned`,{
       headers:{'apikey':SB_KEY,'Authorization':'Bearer '+SB_KEY}
     });
     const jtRows = await jtRes.json();
@@ -6300,7 +6327,7 @@ async function resyncAllTasks(){
   // Now fetch all tuc_job_tasks rows from Supabase and delete orphans
   try {
     const headers={'apikey':SB_KEY,'Authorization':'Bearer '+SB_KEY};
-    const r = await fetch(`${SB_URL}/rest/v1/tuc_job_tasks?select=id,job_id,phase,task_name&limit=5000`,{headers});
+    const r = await sbFetchAllRows(`${SB_URL}/rest/v1/tuc_job_tasks?select=id,job_id,phase,task_name`,{headers});
     if(r.ok){
       const rows = await r.json();
       let deleted = 0;
@@ -6337,7 +6364,7 @@ async function fetchJobSummary(){
     try { await capacityLoadSchedule(); } catch(e){}
     // Fetch both task rows and authoritative financials in parallel
     const [taskRes, metaRes, actualsRes] = await Promise.all([
-      fetch(`${SB_URL}/rest/v1/tuc_job_tasks?order=job_name,phase,task_name&limit=5000&select=*,est_rate,qty_est`,{
+      sbFetchAllRows(`${SB_URL}/rest/v1/tuc_job_tasks?order=job_name,phase,task_name&select=*,est_rate,qty_est`,{
         headers:{'apikey':SB_KEY,'Authorization':'Bearer '+SB_KEY}
       }),
       fetch(`${SB_URL}/rest/v1/tuc_jobs_meta?select=job_id,job_name,shop_hrs_est,install_hrs_est,total_hrs_est,gross_profit,gp_per_hr,job_value,materials,sheet_url&limit=500`,{
@@ -10916,7 +10943,7 @@ async function rateCardOpenAuditModal(rowId){
     const [historyRes, tasksRes] = await Promise.all([
       fetch(SB_URL + '/rest/v1/tuc_rate_card_history?rate_card_id=eq.' + rowId + '&select=*&order=created_at&limit=500', {headers}),
       // Discoverable: scan tuc_job_tasks for matching task_name + phase + unit
-      fetch(SB_URL + '/rest/v1/tuc_job_tasks?select=job_id,job_name,task_name,phase,unit,actual_hrs,qty_total,est_hrs,updated_at&phase=eq.' + encodeURIComponent(row.phase) + '&actual_hrs=gt.0&limit=2000', {headers})
+      sbFetchAllRows(SB_URL + '/rest/v1/tuc_job_tasks?select=job_id,job_name,task_name,phase,unit,actual_hrs,qty_total,est_hrs,updated_at&phase=eq.' + encodeURIComponent(row.phase) + '&actual_hrs=gt.0', {headers})
     ]);
     const history = historyRes.ok ? await historyRes.json() : [];
     const allTasks = tasksRes.ok ? await tasksRes.json() : [];
@@ -11349,7 +11376,7 @@ async function renderCapacity(){
   let tasksByJob = {};
   const blank = () => ({shop:0, install:0});
   try {
-    const r = await fetch(SB_URL + '/rest/v1/tuc_job_tasks?select=id,job_id,phase,task_name,actual_hrs,est_hrs,done&order=task_name&limit=5000', {headers});
+    const r = await sbFetchAllRows(SB_URL + '/rest/v1/tuc_job_tasks?select=id,job_id,phase,task_name,actual_hrs,est_hrs,done&order=task_name', {headers});
     if(r.ok){
       const rows = await r.json();
       rows.forEach(row => {
