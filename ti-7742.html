@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no">
-<title>TUC Daily Log v10.32</title>
+<title>TUC Daily Log v10.33</title>
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
@@ -2635,10 +2635,56 @@ const PINNED_TASKS = {
 
 // Shared by the live timer, the manual entry form and the edit modal, so the three
 // pickers cannot drift apart the way the job dropdowns did.
+// v10.33: task names that belong to a subtrade (from every job's budget lines), so
+// the picker can show them in their own group at the top.
+let __stTaskNamesBoot = new Set();
+function subtradeTaskNameSet(){
+  const out = new Set(__stTaskNamesBoot);
+  Object.values(jobActualsCache || {}).forEach(r => {
+    (r && Array.isArray(r.line_items) ? r.line_items : []).forEach(li => {
+      if(isSubtradeBudgetLine(li)){ const t = (li.stTask || li.stName || '').trim().toLowerCase(); if(t) out.add(t); }
+    });
+  });
+  return out;
+}
+async function loadSubtradeTaskNames(){
+  try {
+    const r = await fetch(`${SB_URL}/rest/v1/tuc_job_actuals?select=line_items&limit=500`, {headers:{'apikey':SB_KEY,'Authorization':'Bearer '+SB_KEY}});
+    if(!r.ok) return;
+    const rows = await r.json();
+    const set = new Set();
+    rows.forEach(row => (Array.isArray(row.line_items) ? row.line_items : []).forEach(li => {
+      if(isSubtradeBudgetLine(li)){ const t = (li.stTask || li.stName || '').trim().toLowerCase(); if(t) set.add(t); }
+    }));
+    __stTaskNamesBoot = set;
+  } catch(e){ /* offline: the group just won't show until Job Cost loads */ }
+}
+// Saving a subtrade budget makes sure its task exists to log time to (shop list).
+async function ensureSubtradeTask(name){
+  const n = (name || '').trim();
+  if(!n) return;
+  const low = n.toLowerCase();
+  const exists = [].concat(catalog.shopTasks || [], catalog.installTasks || []).some(t => t && (t.name || '').trim().toLowerCase() === low);
+  if(exists) return;
+  try {
+    const r = await fetch(`${SB_URL}/rest/v1/tuc_shop_tasks`, {
+      method: 'POST',
+      headers: {'Content-Type':'application/json','apikey':SB_KEY,'Authorization':'Bearer '+SB_KEY,'Prefer':'return=representation'},
+      body: JSON.stringify({name: n})
+    });
+    if(!r.ok) throw new Error(await r.text());
+    const rows = await r.json();
+    if(rows && rows[0]){ catalog.shopTasks.push(rows[0]); catalog.shopTasks.sort((a,b)=>a.name.localeCompare(b.name)); }
+    showToast('"' + n + '" added to your shop tasks', 'green');
+  } catch(e){ console.warn('ensureSubtradeTask:', e); showToast('Couldn\'t add the "' + n + '" task — add it in Settings', 'amber'); }
+}
 function fillTaskOptions(sel, phase){
   if(!sel) return;
   const current = sel.value;
-  const tasks = (phase === 'install' ? catalog.installTasks : catalog.shopTasks) || [];
+  const allTasks = (phase === 'install' ? catalog.installTasks : catalog.shopTasks) || [];
+  const __stNames = subtradeTaskNameSet();
+  const stTasks = allTasks.filter(t => t && __stNames.has((t.name || '').trim().toLowerCase()));
+  const tasks = stTasks.length ? allTasks.filter(t => !stTasks.includes(t)) : allTasks;
   const pinNames = (PINNED_TASKS[phase === 'install' ? 'install' : 'shop'] || []);
   sel.innerHTML = '<option value="">— Select task —</option>';
 
@@ -2656,6 +2702,12 @@ function fillTaskOptions(sel, phase){
     o.value = t.id; o.textContent = t.name;
     parent.appendChild(o);
   };
+  if(stTasks.length){
+    const gs = document.createElement('optgroup');
+    gs.label = 'Subtrades';
+    stTasks.forEach(t => addOpt(gs, t));
+    sel.appendChild(gs);
+  }
   if(pinned.length){
     const g = document.createElement('optgroup');
     g.label = 'Common';
@@ -2665,6 +2717,11 @@ function fillTaskOptions(sel, phase){
     const g2 = document.createElement('optgroup');
     g2.label = 'All ' + (phase === 'install' ? 'install' : 'shop') + ' tasks';
     rest.forEach(t => addOpt(g2, t));
+    sel.appendChild(g2);
+  } else if(stTasks.length){
+    const g2 = document.createElement('optgroup');
+    g2.label = 'All ' + (phase === 'install' ? 'install' : 'shop') + ' tasks';
+    tasks.forEach(t => addOpt(g2, t));
     sel.appendChild(g2);
   } else {
     tasks.forEach(t => addOpt(sel, t));
@@ -2797,7 +2854,7 @@ function syncExtraReasonRow(which){
 
 // ─── STATE ────────────────────────────────────────────────────
 const LS_KEY  = 'tucDailyLogV4';
-const APP_VER = '10.32';
+const APP_VER = '10.33';
 let state = { entries:[], notes:[], localModified:0, burnPerDay:494, revenuePerHr:170,
   monthlyOverheadBurn:11874, productionHrsPerDay:5.34, productionRate:37.69, workingDaysPerMonth:21.7,
   helperEntries:[], helpers:[], helperPayPeriod:{frequency:'biweekly', anchorDate:'2026-01-05'}, holidays:[] };
@@ -8539,7 +8596,7 @@ async function fetchJobCost(){
                 const globalIdx = lineItems.indexOf(li);
                 return renderLineItemRow(jobId, jobName, globalIdx, li);
               }).join('')}
-              ${(__ST.mat > 0 || __ST.planned > 0) ? `<div style="font-size:10px;color:var(--text3);padding:2px 0;">${__ST.mat > 0 ? '+ $' + Math.round(__ST.mat).toLocaleString() + ' bought for subtrades' : ''}${__ST.planned > 0 ? (__ST.mat > 0 ? ', ' : '') + '~$' + Math.round(__ST.planned).toLocaleString() + ' planned (not counted yet)' : ''} — listed under Subtrades</div>` : ''}
+              ${(__ST.mat > 0 || __ST.planned > 0) ? `<div style="font-size:10px;color:var(--text3);padding:2px 0;">${__ST.mat > 0 ? '+ $' + Math.round(__ST.mat).toLocaleString() + ' bought for subtrades' : ''}${__ST.planned > 0 ? (__ST.mat > 0 ? ', ' : '') + '~$' + Math.round(__ST.planned).toLocaleString() + ' future (not counted yet)' : ''} — listed under Subtrades</div>` : ''}
             </div>
             <!-- Add main line item -->
             <div style="display:flex;gap:6px;margin-top:6px;">
@@ -9428,7 +9485,7 @@ function openSubtradeModal(jobId, jobName, lineIndex, kindPreset, namePreset){
         </div>
         <label style="display:flex;align-items:center;gap:8px;margin-bottom:10px;font-size:12px;color:var(--text2);cursor:pointer;">
           <input type="checkbox" id="st-planned" ${li && li.stPlanned ? 'checked' : ''} style="margin:0;width:16px;height:16px;">
-          <span>Planned / approximate — not bought yet</span>
+          <span>Future / approximate — not bought yet</span>
         </label>
       </div>
       <div id="st-preview" style="font-size:10px;color:var(--text3);margin-bottom:14px;line-height:1.5;"></div>
@@ -9446,7 +9503,7 @@ function openSubtradeModal(jobId, jobName, lineIndex, kindPreset, namePreset){
     document.getElementById('st-budget-wrap').style.display = k === 'budget' ? 'block' : 'none';
     document.getElementById('st-mat-wrap').style.display = k === 'budget' ? 'none' : 'block';
     const out = document.getElementById('st-preview');
-    if(k !== 'budget'){ out.textContent = 'Comes off this subtrade\'s money before hours are worked out. Bought: counts as materials on the job. Planned: held back from hours left, but not counted as spending until you tap bought.'; return; }
+    if(k !== 'budget'){ out.textContent = 'Comes off this subtrade\'s money before hours are worked out. Bought: counts as materials on the job. Future: held back from hours left, but not counted as spending until you tap mark bought.'; return; }
     const b = parseFloat((document.getElementById('st-budget') || {}).value) || 0;
     const m = parseFloat((document.getElementById('st-markup') || {}).value);
     const mk = isNaN(m) ? 10 : m;
@@ -9475,6 +9532,8 @@ async function saveSubtradeLine(jobId, jobName, lineIndex){
     if(mk < 0 || mk > 100){ showToast('Markup must be 0–100%', 'red'); return; }
     const task = ((document.getElementById('st-task') || {}).value || '').trim() || stName;
     row = {isSubtrade: true, stKind: 'budget', stName, stBudget: Math.round(b * 100) / 100, stMarkup: mk, stTask: task, amount: 0, desc: stName + ' — subtrade budget'};
+    await ensureSubtradeTask(task);
+    __stTaskNamesBoot.add(task.toLowerCase());
     const dupe = items.findIndex((x, i) => i !== lineIndex && isSubtradeBudgetLine(x) && (x.stName || '').trim().toLowerCase() === stName.toLowerCase());
     if(dupe !== -1){
       if(!confirm(stName + ' already has a budget line. Replace it?')) return;
@@ -9507,7 +9566,7 @@ async function toggleSubtradePlanned(jobId, jobName, lineIndex){
     if(!items[lineIndex]){ showToast('Not found', 'red'); return; }
     items[lineIndex] = Object.assign({}, items[lineIndex], {stPlanned: !items[lineIndex].stPlanned});
     await saveLineItems(jobId, jobName, items);
-    showToast(items[lineIndex].stPlanned ? 'Back to planned' : 'Marked bought', 'green');
+    showToast(items[lineIndex].stPlanned ? 'Back to future' : 'Marked bought', 'green');
     fetchJobCost();
   } catch(err){
     console.warn('toggleSubtradePlanned:', err);
@@ -9550,7 +9609,7 @@ function renderSubtradeSection(jobId, jobName, ST, isOpen){
       body += '<div style="font-size:10px;color:var(--text3);margin-top:3px;line-height:1.5;">'
         + $$(g.budget) + ' − ' + g.markup + '% markup = ' + $$(g.working)
         + (g.mat > 0 ? ' − ' + $$(g.mat) + ' bought' : '')
-        + (g.planned > 0 ? ' − <span style="color:var(--amber)">~' + $$(g.planned) + ' planned</span>' : '')
+        + (g.planned > 0 ? ' − <span style="color:var(--amber)">~' + $$(g.planned) + ' future</span>' : '')
         + ((g.mat > 0 || g.planned > 0) ? ' = ' + $$(g.leftAfterMat) : '')
         + ' → <b style="color:var(--text2)">' + g.hrsAvail.toFixed(1) + 'h</b> at $' + ST.rate.toFixed(2) + '/hr</div>'
         + '<div style="font-size:11px;margin-top:2px;">Logged <b>' + g.hrs.toFixed(1) + 'h</b>'
@@ -9560,8 +9619,8 @@ function renderSubtradeSection(jobId, jobName, ST, isOpen){
     }
     g.purchases.forEach(p => {
       body += '<div style="display:flex;align-items:center;gap:5px;padding:3px 0 0 10px;font-size:11px;">'
-        + '<span onclick="event.stopPropagation();openSubtradeModal(\'' + jobId + '\',\'' + jn + '\',' + p.lineIndex + ')" style="flex:1;min-width:0;color:' + (p.planned ? 'var(--amber)' : 'var(--text2)') + ';overflow:hidden;text-overflow:ellipsis;white-space:nowrap;cursor:pointer;' + (p.planned ? 'font-style:italic;' : '') + '">' + escHtml(p.desc) + ' <span style="color:var(--text3);font-size:9px;font-style:normal;">' + (p.planned ? 'planned' : 'mat') + '</span></span>'
-        + (p.planned ? '<button onclick="event.stopPropagation();toggleSubtradePlanned(\'' + jobId + '\',\'' + jn + '\',' + p.lineIndex + ')" title="Mark as bought — it starts counting as spending" style="background:none;border:1px solid var(--amber);color:var(--amber);font-family:\'DM Sans\',sans-serif;font-size:9px;padding:2px 5px;border-radius:3px;cursor:pointer;">bought</button>' : '')
+        + '<span onclick="event.stopPropagation();openSubtradeModal(\'' + jobId + '\',\'' + jn + '\',' + p.lineIndex + ')" style="flex:1;min-width:0;color:' + (p.planned ? 'var(--amber)' : 'var(--text2)') + ';overflow:hidden;text-overflow:ellipsis;white-space:nowrap;cursor:pointer;' + (p.planned ? 'font-style:italic;' : '') + '">' + escHtml(p.desc) + ' <span style="color:var(--text3);font-size:9px;font-style:normal;">' + (p.planned ? 'future' : 'mat') + '</span></span>'
+        + (p.planned ? '<button onclick="event.stopPropagation();toggleSubtradePlanned(\'' + jobId + '\',\'' + jn + '\',' + p.lineIndex + ')" title="Mark as bought — it starts counting as spending" style="background:none;border:1px solid var(--amber);color:var(--amber);font-family:\'DM Sans\',sans-serif;font-size:9px;padding:2px 5px;border-radius:3px;cursor:pointer;white-space:nowrap;">mark bought</button>' : '')
         + '<span style="color:' + (p.planned ? 'var(--amber)' : 'var(--text2)') + ';">' + (p.planned ? '~' : '') + $$(p.amount) + '</span>'
         + '<button onclick="event.stopPropagation();removeSubtradeLine(\'' + jobId + '\',\'' + jn + '\',' + p.lineIndex + ')" title="Delete" style="background:none;border:none;color:var(--text3);font-size:13px;padding:0 2px;cursor:pointer;line-height:1;">✕</button></div>';
     });
@@ -12678,6 +12737,7 @@ try {
   setInterval(()=>{if(!document.hidden)pullFromCloud();},20000);
   document.addEventListener('visibilitychange',()=>{if(!document.hidden)pullFromCloud();});
   setTimeout(()=>checkForUpdate(true), 3000);
+  loadSubtradeTaskNames();   // v10.33
   document.addEventListener('visibilitychange',()=>{if(!document.hidden)checkForUpdate(false);});
 } catch(initErr){
   console.error('Init error:',initErr);
