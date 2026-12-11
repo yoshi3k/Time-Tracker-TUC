@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no">
-<title>TUC Daily Log v10.31</title>
+<title>TUC Daily Log v10.32</title>
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
@@ -2797,7 +2797,7 @@ function syncExtraReasonRow(which){
 
 // ─── STATE ────────────────────────────────────────────────────
 const LS_KEY  = 'tucDailyLogV4';
-const APP_VER = '10.31';
+const APP_VER = '10.32';
 let state = { entries:[], notes:[], localModified:0, burnPerDay:494, revenuePerHr:170,
   monthlyOverheadBurn:11874, productionHrsPerDay:5.34, productionRate:37.69, workingDaysPerMonth:21.7,
   helperEntries:[], helpers:[], helperPayPeriod:{frequency:'biweekly', anchorDate:'2026-01-05'}, holidays:[] };
@@ -3211,13 +3211,13 @@ function jobCostModel(jobId, opts){
   const estHrsOwn = Math.max(0, estHrsTotal - subHrsDisplaced);
 
   // v10.31: a subtrade budget line records money already inside the estimate — not a purchase
-  const matItems = lineItems.filter(li => !isLabourExtra(li) && !isSubLine(li) && !isSubtradeBudgetLine(li));
+  const matItems = lineItems.filter(li => !isLabourExtra(li) && !isSubLine(li) && !isSubtradeNonCostLine(li));
   const spentMainAll = matItems.reduce((s,li) => li.isFinishing ? s : s + amt(li), 0);
   const spentMainPaid = matItems.reduce((s,li) =>
     (li.isFinishing || itemStatus(li) !== 'paid') ? s : s + amt(li), 0);
   const spentFinishingMat = matItems.reduce((s,li) => li.isFinishing ? s + amt(li) : s, 0);
   const totalActualMat = spentMainAll + spentFinishingMat;
-  const hasMaterials = lineItems.some(li => !isSubtradeBudgetLine(li));
+  const hasMaterials = lineItems.some(li => !isSubtradeNonCostLine(li));
   const matSetAside = Math.max(estMaterials, totalActualMat);
   const extraLineItems = lineItems.filter(li => li.isExtra);
   const extraMatCost = extraLineItems.filter(li => !isLabourExtra(li)).reduce((s,li) => s + amt(li), 0);
@@ -8030,7 +8030,7 @@ async function fetchJobCost(){
       // v10.31: subtrade lines are listed in their own section; their purchases still count as materials
       const mainLineItems = lineItems.filter(li=>!li.isFinishing && !isLabourExtraLI(li) && !isSubLI(li) && !isSubtradeLine(li));
       const finishingLineItems = lineItems.filter(li=>li.isFinishing && !isLabourExtraLI(li) && !isSubLI(li) && !isSubtradeLine(li));
-      const __matForActual = lineItems.filter(li=>!li.isFinishing && !isLabourExtraLI(li) && !isSubLI(li) && !isSubtradeBudgetLine(li));
+      const __matForActual = lineItems.filter(li=>!li.isFinishing && !isLabourExtraLI(li) && !isSubLI(li) && !isSubtradeNonCostLine(li));
       const actualMaterials = __matForActual.length > 0 ? Math.round(__matForActual.reduce((s,li)=>s+(li.amount||0),0)*100)/100 : null;
       const finishingMaterialsSpent = finishingLineItems.reduce((s,li)=>s+(li.amount||0),0);
       const finishingBudget = actual.finishing_budget||null;
@@ -8539,7 +8539,7 @@ async function fetchJobCost(){
                 const globalIdx = lineItems.indexOf(li);
                 return renderLineItemRow(jobId, jobName, globalIdx, li);
               }).join('')}
-              ${__ST.mat > 0 ? `<div style="font-size:10px;color:var(--text3);padding:2px 0;">+ $${Math.round(__ST.mat).toLocaleString()} bought for subtrades — listed under Subtrades</div>` : ''}
+              ${(__ST.mat > 0 || __ST.planned > 0) ? `<div style="font-size:10px;color:var(--text3);padding:2px 0;">${__ST.mat > 0 ? '+ $' + Math.round(__ST.mat).toLocaleString() + ' bought for subtrades' : ''}${__ST.planned > 0 ? (__ST.mat > 0 ? ', ' : '') + '~$' + Math.round(__ST.planned).toLocaleString() + ' planned (not counted yet)' : ''} — listed under Subtrades</div>` : ''}
             </div>
             <!-- Add main line item -->
             <div style="display:flex;gap:6px;margin-top:6px;">
@@ -9309,6 +9309,10 @@ function fillJcProjectGroup(g){
 // into its own Subtrades row.
 function isSubtradeLine(li){ return !!(li && li.isSubtrade === true); }
 function isSubtradeBudgetLine(li){ return isSubtradeLine(li) && li.stKind === 'budget'; }
+// v10.32: a purchase flagged planned/approximate isn't bought yet — it comes off the
+// subtrade's hours left, but is not spending until it's marked bought.
+function isSubtradePlannedLine(li){ return isSubtradeLine(li) && li.stKind !== 'budget' && li.stPlanned === true; }
+function isSubtradeNonCostLine(li){ return isSubtradeBudgetLine(li) || isSubtradePlannedLine(li); }
 function subtradeSummary(jobId, M, lineItems){
   const items = Array.isArray(lineItems) ? lineItems : [];
   const prod = M.rates.prod, oh = M.rates.overhead, rate = prod + oh;
@@ -9317,7 +9321,7 @@ function subtradeSummary(jobId, M, lineItems){
   items.forEach((li, idx) => {
     if(!isSubtradeLine(li)) return;
     const k = keyOf(li.stName);
-    if(!groups[k]) groups[k] = {name: (li.stName || 'Subtrade').trim(), budget: 0, markup: 10, task: '', budgetIndex: null, mat: 0, purchases: []};
+    if(!groups[k]) groups[k] = {name: (li.stName || 'Subtrade').trim(), budget: 0, markup: 10, task: '', budgetIndex: null, mat: 0, planned: 0, purchases: []};
     const g = groups[k];
     if(li.stKind === 'budget'){
       g.budget += parseFloat(li.stBudget) || 0;
@@ -9327,8 +9331,9 @@ function subtradeSummary(jobId, M, lineItems){
       g.name = (li.stName || g.name).trim();
     } else {
       const a = parseFloat(li.amount) || 0;
-      g.mat += a;
-      g.purchases.push({lineIndex: idx, desc: li.desc || 'Purchase', amount: a});
+      const planned = li.stPlanned === true;
+      if(planned) g.planned += a; else g.mat += a;
+      g.purchases.push({lineIndex: idx, desc: li.desc || 'Purchase', amount: a, planned});
     }
   });
   const list = Object.values(groups);
@@ -9346,14 +9351,14 @@ function subtradeSummary(jobId, M, lineItems){
     g.working = g.budget - g.markupAmt;
     g.wage = g.hrs * prod;
     g.oh = g.hrs * oh;
-    g.cost = g.mat + g.wage + g.oh;
-    g.leftAfterMat = g.working - g.mat;
-    g.left = g.working - g.cost;
+    g.cost = g.mat + g.wage + g.oh;                 // real spending only
+    g.leftAfterMat = g.working - g.mat - g.planned; // planned buys are spoken for
+    g.left = g.working - g.cost - g.planned;
     g.hrsAvail = rate > 0 ? g.leftAfterMat / rate : 0;   // hours the money buys after purchases
     g.hrsToGo = rate > 0 ? g.left / rate : 0;            // ...less what's already logged
   });
   const sum = k => list.reduce((s, g) => s + (g[k] || 0), 0);
-  return {list, rate, count: list.length, budget: sum('budget'), mat: sum('mat'), hrs: sum('hrs'),
+  return {list, rate, count: list.length, budget: sum('budget'), mat: sum('mat'), planned: sum('planned'), hrs: sum('hrs'),
     wage: sum('wage'), oh: sum('oh'), cost: sum('cost'), working: sum('working'), left: sum('left')};
 }
 const ST_TEAL = '#2dd4bf';
@@ -9421,6 +9426,10 @@ function openSubtradeModal(jobId, jobName, lineIndex, kindPreset, namePreset){
           <label style="${lbl}">Amount $</label>
           <input type="number" id="st-amt" step="1" min="0" value="${li && li.stKind !== 'budget' ? (li.amount || '') : ''}" placeholder="0" style="${inp}border-color:${ST_TEAL};color:${ST_TEAL};">
         </div>
+        <label style="display:flex;align-items:center;gap:8px;margin-bottom:10px;font-size:12px;color:var(--text2);cursor:pointer;">
+          <input type="checkbox" id="st-planned" ${li && li.stPlanned ? 'checked' : ''} style="margin:0;width:16px;height:16px;">
+          <span>Planned / approximate — not bought yet</span>
+        </label>
       </div>
       <div id="st-preview" style="font-size:10px;color:var(--text3);margin-bottom:14px;line-height:1.5;"></div>
       <div style="display:flex;gap:8px;">
@@ -9437,7 +9446,7 @@ function openSubtradeModal(jobId, jobName, lineIndex, kindPreset, namePreset){
     document.getElementById('st-budget-wrap').style.display = k === 'budget' ? 'block' : 'none';
     document.getElementById('st-mat-wrap').style.display = k === 'budget' ? 'none' : 'block';
     const out = document.getElementById('st-preview');
-    if(k !== 'budget'){ out.textContent = 'Counts as materials on this job, and comes off this subtrade\'s money before hours are worked out.'; return; }
+    if(k !== 'budget'){ out.textContent = 'Comes off this subtrade\'s money before hours are worked out. Bought: counts as materials on the job. Planned: held back from hours left, but not counted as spending until you tap bought.'; return; }
     const b = parseFloat((document.getElementById('st-budget') || {}).value) || 0;
     const m = parseFloat((document.getElementById('st-markup') || {}).value);
     const mk = isNaN(m) ? 10 : m;
@@ -9477,7 +9486,8 @@ async function saveSubtradeLine(jobId, jobName, lineIndex){
     const a = parseFloat((document.getElementById('st-amt') || {}).value);
     if(isNaN(a) || a < 0){ showToast('Enter the amount', 'red'); return; }
     const desc = ((document.getElementById('st-desc') || {}).value || '').trim() || stName + ' material';
-    row = {isSubtrade: true, stKind: 'materials', stName, desc, amount: Math.round(a * 100) / 100};
+    row = {isSubtrade: true, stKind: 'materials', stName, desc, amount: Math.round(a * 100) / 100,
+      stPlanned: !!(document.getElementById('st-planned') || {}).checked};
     if(existing && existing.status) row.status = existing.status;
   }
   try {
@@ -9488,6 +9498,19 @@ async function saveSubtradeLine(jobId, jobName, lineIndex){
     fetchJobCost();
   } catch(err){
     console.warn('saveSubtradeLine:', err);
+    showToast('Save failed: ' + err.message, 'red');
+  }
+}
+async function toggleSubtradePlanned(jobId, jobName, lineIndex){
+  try {
+    const items = [...getLocalLineItems(jobId)];
+    if(!items[lineIndex]){ showToast('Not found', 'red'); return; }
+    items[lineIndex] = Object.assign({}, items[lineIndex], {stPlanned: !items[lineIndex].stPlanned});
+    await saveLineItems(jobId, jobName, items);
+    showToast(items[lineIndex].stPlanned ? 'Back to planned' : 'Marked bought', 'green');
+    fetchJobCost();
+  } catch(err){
+    console.warn('toggleSubtradePlanned:', err);
     showToast('Save failed: ' + err.message, 'red');
   }
 }
@@ -9526,7 +9549,9 @@ function renderSubtradeSection(jobId, jobName, ST, isOpen){
     if(g.budgetIndex != null){
       body += '<div style="font-size:10px;color:var(--text3);margin-top:3px;line-height:1.5;">'
         + $$(g.budget) + ' − ' + g.markup + '% markup = ' + $$(g.working)
-        + (g.mat > 0 ? ' − ' + $$(g.mat) + ' bought = ' + $$(g.leftAfterMat) : '')
+        + (g.mat > 0 ? ' − ' + $$(g.mat) + ' bought' : '')
+        + (g.planned > 0 ? ' − <span style="color:var(--amber)">~' + $$(g.planned) + ' planned</span>' : '')
+        + ((g.mat > 0 || g.planned > 0) ? ' = ' + $$(g.leftAfterMat) : '')
         + ' → <b style="color:var(--text2)">' + g.hrsAvail.toFixed(1) + 'h</b> at $' + ST.rate.toFixed(2) + '/hr</div>'
         + '<div style="font-size:11px;margin-top:2px;">Logged <b>' + g.hrs.toFixed(1) + 'h</b>'
         + (g.task ? ' <span style="color:var(--text3);font-size:9px;">on "' + escHtml(g.task) + '"</span>' : '')
@@ -9535,8 +9560,9 @@ function renderSubtradeSection(jobId, jobName, ST, isOpen){
     }
     g.purchases.forEach(p => {
       body += '<div style="display:flex;align-items:center;gap:5px;padding:3px 0 0 10px;font-size:11px;">'
-        + '<span onclick="event.stopPropagation();openSubtradeModal(\'' + jobId + '\',\'' + jn + '\',' + p.lineIndex + ')" style="flex:1;min-width:0;color:var(--text2);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;cursor:pointer;">' + escHtml(p.desc) + ' <span style="color:var(--text3);font-size:9px;">mat</span></span>'
-        + '<span style="color:var(--text2);">' + $$(p.amount) + '</span>'
+        + '<span onclick="event.stopPropagation();openSubtradeModal(\'' + jobId + '\',\'' + jn + '\',' + p.lineIndex + ')" style="flex:1;min-width:0;color:' + (p.planned ? 'var(--amber)' : 'var(--text2)') + ';overflow:hidden;text-overflow:ellipsis;white-space:nowrap;cursor:pointer;' + (p.planned ? 'font-style:italic;' : '') + '">' + escHtml(p.desc) + ' <span style="color:var(--text3);font-size:9px;font-style:normal;">' + (p.planned ? 'planned' : 'mat') + '</span></span>'
+        + (p.planned ? '<button onclick="event.stopPropagation();toggleSubtradePlanned(\'' + jobId + '\',\'' + jn + '\',' + p.lineIndex + ')" title="Mark as bought — it starts counting as spending" style="background:none;border:1px solid var(--amber);color:var(--amber);font-family:\'DM Sans\',sans-serif;font-size:9px;padding:2px 5px;border-radius:3px;cursor:pointer;">bought</button>' : '')
+        + '<span style="color:' + (p.planned ? 'var(--amber)' : 'var(--text2)') + ';">' + (p.planned ? '~' : '') + $$(p.amount) + '</span>'
         + '<button onclick="event.stopPropagation();removeSubtradeLine(\'' + jobId + '\',\'' + jn + '\',' + p.lineIndex + ')" title="Delete" style="background:none;border:none;color:var(--text3);font-size:13px;padding:0 2px;cursor:pointer;line-height:1;">✕</button></div>';
     });
     body += '<div style="padding-top:4px;"><button onclick="event.stopPropagation();openSubtradeModal(\'' + jobId + '\',\'' + jn + '\',null,\'materials\',\'' + nEsc + '\')" style="background:none;border:1px solid var(--border2);color:var(--text2);font-family:\'DM Sans\',sans-serif;font-size:10px;padding:3px 7px;border-radius:3px;cursor:pointer;">+ purchase</button></div>'
