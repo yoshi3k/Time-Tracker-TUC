@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no">
-<title>TUC Daily Log v10.33</title>
+<title>TUC Daily Log v10.34</title>
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
@@ -2854,7 +2854,7 @@ function syncExtraReasonRow(which){
 
 // ─── STATE ────────────────────────────────────────────────────
 const LS_KEY  = 'tucDailyLogV4';
-const APP_VER = '10.33';
+const APP_VER = '10.34';
 let state = { entries:[], notes:[], localModified:0, burnPerDay:494, revenuePerHr:170,
   monthlyOverheadBurn:11874, productionHrsPerDay:5.34, productionRate:37.69, workingDaysPerMonth:21.7,
   helperEntries:[], helpers:[], helperPayPeriod:{frequency:'biweekly', anchorDate:'2026-01-05'}, holidays:[] };
@@ -9503,7 +9503,7 @@ function openSubtradeModal(jobId, jobName, lineIndex, kindPreset, namePreset){
     document.getElementById('st-budget-wrap').style.display = k === 'budget' ? 'block' : 'none';
     document.getElementById('st-mat-wrap').style.display = k === 'budget' ? 'none' : 'block';
     const out = document.getElementById('st-preview');
-    if(k !== 'budget'){ out.textContent = 'Comes off this subtrade\'s money before hours are worked out. Bought: counts as materials on the job. Future: held back from hours left, but not counted as spending until you tap mark bought.'; return; }
+    if(k !== 'budget'){ out.textContent = 'Comes off this subtrade\'s money before hours are worked out. Bought: counts as materials on the job. Future: held back from hours left, but not counted as spending — tap the line and untick Future once it\'s bought.'; return; }
     const b = parseFloat((document.getElementById('st-budget') || {}).value) || 0;
     const m = parseFloat((document.getElementById('st-markup') || {}).value);
     const mk = isNaN(m) ? 10 : m;
@@ -9620,7 +9620,7 @@ function renderSubtradeSection(jobId, jobName, ST, isOpen){
     g.purchases.forEach(p => {
       body += '<div style="display:flex;align-items:center;gap:5px;padding:3px 0 0 10px;font-size:11px;">'
         + '<span onclick="event.stopPropagation();openSubtradeModal(\'' + jobId + '\',\'' + jn + '\',' + p.lineIndex + ')" style="flex:1;min-width:0;color:' + (p.planned ? 'var(--amber)' : 'var(--text2)') + ';overflow:hidden;text-overflow:ellipsis;white-space:nowrap;cursor:pointer;' + (p.planned ? 'font-style:italic;' : '') + '">' + escHtml(p.desc) + ' <span style="color:var(--text3);font-size:9px;font-style:normal;">' + (p.planned ? 'future' : 'mat') + '</span></span>'
-        + (p.planned ? '<button onclick="event.stopPropagation();toggleSubtradePlanned(\'' + jobId + '\',\'' + jn + '\',' + p.lineIndex + ')" title="Mark as bought — it starts counting as spending" style="background:none;border:1px solid var(--amber);color:var(--amber);font-family:\'DM Sans\',sans-serif;font-size:9px;padding:2px 5px;border-radius:3px;cursor:pointer;white-space:nowrap;">mark bought</button>' : '')
+        // v10.34: no button — tap the line and untick Future once it's bought
         + '<span style="color:' + (p.planned ? 'var(--amber)' : 'var(--text2)') + ';">' + (p.planned ? '~' : '') + $$(p.amount) + '</span>'
         + '<button onclick="event.stopPropagation();removeSubtradeLine(\'' + jobId + '\',\'' + jn + '\',' + p.lineIndex + ')" title="Delete" style="background:none;border:none;color:var(--text3);font-size:13px;padding:0 2px;cursor:pointer;line-height:1;">✕</button></div>';
     });
