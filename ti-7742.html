@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no">
-<title>TUC Daily Log v10.34</title>
+<title>TUC Daily Log v10.35</title>
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
@@ -2854,7 +2854,7 @@ function syncExtraReasonRow(which){
 
 // ─── STATE ────────────────────────────────────────────────────
 const LS_KEY  = 'tucDailyLogV4';
-const APP_VER = '10.34';
+const APP_VER = '10.35';
 let state = { entries:[], notes:[], localModified:0, burnPerDay:494, revenuePerHr:170,
   monthlyOverheadBurn:11874, productionHrsPerDay:5.34, productionRate:37.69, workingDaysPerMonth:21.7,
   helperEntries:[], helpers:[], helperPayPeriod:{frequency:'biweekly', anchorDate:'2026-01-05'}, holidays:[] };
@@ -3343,13 +3343,23 @@ function jobCostModel(jobId, opts){
   const finCombinedSpent = spentFinishingMat + finLabourTotal;
   const finBudgetRemaining = finishingBudget - finCombinedSpent;
 
+  // ── Subtrades (v10.35) ──
+  // The estimate prices subtrades (countertops, locks) as their own line, ON TOP of
+  // Hardware/Materials — confirmed against the five Kiwanis cost breakdowns. So a
+  // subtrade budget is extra estimated cost, and its purchases are not part of the
+  // materials budget.
+  const stBudgetTotal = lineItems.filter(isSubtradeBudgetLine).reduce((s,li) => s + (parseFloat(li.stBudget) || 0), 0);
+  const stBoughtTotal = lineItems.filter(li => isSubtradeLine(li) && !isSubtradeNonCostLine(li)).reduce((s,li) => s + amt(li), 0);
+
   // ── Net, by basis ──
-  const estNet = revExGst - estMaterials - estLabourCost - subCommitted;
+  const estNet = revExGst - estMaterials - estLabourCost - subCommitted - stBudgetTotal;
   let netMaterials, netLabour;
   if(basis === 'forecast'){
     // Don't book unearned actuals on an in-flight job: reserve the higher of est/actual
-    // materials and cost labour at estimate until the job is closed out.
-    netMaterials = isCompleted ? totalActualMat : matSetAside;
+    // materials and cost labour at estimate until the job is closed out. Subtrades are
+    // reserved separately at the higher of their budget and what's been bought.
+    netMaterials = isCompleted ? totalActualMat
+      : Math.max(estMaterials, totalActualMat - stBoughtTotal) + Math.max(stBudgetTotal, stBoughtTotal);
     netLabour = (isCompleted ? totalActualHrs : estHrsTotal) * totalLabourR + helperCost;
   } else {
     netMaterials = totalActualMat;
@@ -3431,6 +3441,7 @@ function jobCostModel(jobId, opts){
       helperCost, helperEntries: helperData.entries,
       actualTotal: actualLabourCost, estTotal: estLabourCost
     },
+    subtrades: { budget: stBudgetTotal, bought: stBoughtTotal },
     net: {
       est: estNet, actual: actualNet, totalCost,
       variance: netVariance, variancePct: netVariancePct,
@@ -8243,9 +8254,9 @@ async function fetchJobCost(){
           const ohRate = M.rates.overhead;
           const ohEst = M.hours.estOwn * ohRate;
           const ohActual = M.labour.mainOh + (splitFin ? 0 : M.labour.finOh) + __al.oh - __ST.oh;
-          // v10.31: the subtrade budget sits inside the materials estimate; it and its
-          // purchases move to the Subtrades row. Totals are unchanged.
-          const matEstRow = (splitFin ? M.materials.estMain : M.materials.estTotal) - __ST.budget;
+          // v10.35: subtrade purchases and time move to their own row; its budget is a
+          // separate estimate line, so the materials estimate stays whole.
+          const matEstRow = splitFin ? M.materials.estMain : M.materials.estTotal;   // v10.35: subtrades are separate
           const matActRow = combinedMaterialsActual === null ? null
             : (splitFin ? M.materials.spentMainAll + __al.mat : combinedMaterialsActual) - __ST.mat;
           const finNote = splitFin ? ', excl. finishing' : '';
@@ -9189,8 +9200,12 @@ function buildProjectAllocPlan(metaRows, opts){
       const mat = S.materials.actualTotal;
       const wage = S.labour.mainWage + S.labour.finWage + S.labour.helperCost;
       const oh = S.labour.mainOh + S.labour.finOh;
-      sMat += mat; sWage += wage; sOh += oh;
       sOther += Math.max(0, S.net.totalCost - mat - wage - oh);   // subs etc. — rides with labour
+      // v10.35: subtrades on the shared job are their own estimate line, not part of any
+      // space's materials or hours — keep their purchases and time out of the spaces'
+      // slices. They show on the shared card and in the group's Subtrades row.
+      const SST = subtradeSummary(r.job_id, S, Array.isArray(a.line_items) ? a.line_items : []);
+      sMat += mat - SST.mat; sWage += wage - SST.wage; sOh += oh - SST.oh;
     });
     p.sharedTotals = {mat: sMat, wage: sWage + sOther, oh: sOh};
     const n = p.units.length;
@@ -9300,7 +9315,7 @@ function fillJcProjectGroup(g){
   const stSum = k => Ms.reduce((s,x) => s + ((x.st && x.st[k]) || 0), 0);
   const stB = stSum('budget'), stMat = stSum('mat'), stWage = stSum('wage'), stOh = stSum('oh'), stHrs = stSum('hrs');
   const stCount = stSum('count');
-  const totEst = matEst + labEst + ohEst + subs;
+  const totEst = matEst + labEst + ohEst + subs + stB;   // v10.35: subtrades are their own estimated cost
   const totAct = sum(M => M.net.totalCost);
   const netEst = sum(M => M.net.est);
   const netAct = sum(M => M.net.actual);
@@ -9337,7 +9352,7 @@ function fillJcProjectGroup(g){
     + '</div>'
     + '<table style="width:100%;border-collapse:collapse;"><thead><tr style="border-bottom:1px solid var(--border);">'
     +   '<th></th>' + th('Est') + th('Actual') + th('Variance') + '</tr></thead><tbody>'
-    + row('Materials', 'all spaces + shared', matEst - stB, hasAct ? matAct - stMat : null, false)
+    + row('Materials', 'all spaces + shared', matEst, hasAct ? matAct - stMat : null, false)
     + row('Labour', 'you + helper', labEst, labAct - stWage > 0 ? labAct - stWage : null, false)
     + row('Overhead', '', ohEst, ohAct - stOh > 0 ? ohAct - stOh : null, false)
     + (stCount ? row('Subtrades', (stHrs > 0 ? stHrs.toFixed(1) + 'h + ' : '') + 'materials', stB, (stMat + stWage + stOh) > 0 ? stMat + stWage + stOh : null, false) : '')
@@ -9351,19 +9366,20 @@ function fillJcProjectGroup(g){
     + '</div></div>';
 }
 
-// ─── SUBTRADES (v10.31) ──────────────────────────────────────
+// ─── SUBTRADES (v10.31, corrected v10.35) ────────────────────
 // A subtrade is money in the estimate for work priced as if someone else would do it
-// (laminate tops, locks) that he does himself. The budget sits INSIDE the materials
-// estimate. Each subtrade has one budget line plus purchase lines, all stored in
-// tuc_job_actuals.line_items with isSubtrade:true (same pattern as subcontractors):
-//   stKind 'budget'    — stName, stBudget, stMarkup (%), stTask; amount is always 0
-//   stKind 'materials' — a purchase for it; amount counts as materials as usual
+// (laminate tops, locks) that he does himself. The estimate's Sub Trades line is its
+// own cost, ON TOP of Hardware/Materials (checked against the Kiwanis cost breakdowns,
+// 16 Dec) — so a subtrade budget adds to the job's estimated cost (jobCostModel
+// subtracts it from estNet). Each subtrade has one budget line plus purchase lines,
+// all in tuc_job_actuals.line_items with isSubtrade:true:
+//   stKind 'budget'    — stName, stBudget (incl. markup), stMarkup (%), stTask; amount 0
+//   stKind 'materials' — a purchase for it; bought ones count as cost, future ones don't
 // Hours are his time entries on this job whose task name matches stTask.
-// Working money = budget less markup; what's left after purchases and his hours,
-// at this job's own wage + overhead, is the hours he still has to do it.
-// Nothing here changes a job's total cost or net profit — the Job Cost table only
-// moves the subtrade's budget and spend out of the Materials / Labour / Overhead rows
-// into its own Subtrades row.
+// Working money = budget ÷ (1 + markup) — the estimate adds markup on top; what's left
+// after purchases and his hours, at this job's wage + overhead, is the hours he has.
+// The Job Cost table moves the subtrade's purchases and time out of the Materials /
+// Labour / Overhead actuals into its own Subtrades row; actual totals don't change.
 function isSubtradeLine(li){ return !!(li && li.isSubtrade === true); }
 function isSubtradeBudgetLine(li){ return isSubtradeLine(li) && li.stKind === 'budget'; }
 // v10.32: a purchase flagged planned/approximate isn't bought yet — it comes off the
@@ -9404,8 +9420,9 @@ function subtradeSummary(jobId, M, lineItems){
       hrs += msToHrs(e.endTs - e.startTs);
     });
     g.hrs = Math.round(hrs * 100) / 100;
-    g.markupAmt = g.budget * g.markup / 100;
-    g.working = g.budget - g.markupAmt;
+    // v10.35: the estimate adds markup on top (×1.10), so take it back off the same way
+    g.working = g.budget / (1 + g.markup / 100);
+    g.markupAmt = g.budget - g.working;
     g.wage = g.hrs * prod;
     g.oh = g.hrs * oh;
     g.cost = g.mat + g.wage + g.oh;                 // real spending only
@@ -9507,9 +9524,9 @@ function openSubtradeModal(jobId, jobName, lineIndex, kindPreset, namePreset){
     const b = parseFloat((document.getElementById('st-budget') || {}).value) || 0;
     const m = parseFloat((document.getElementById('st-markup') || {}).value);
     const mk = isNaN(m) ? 10 : m;
-    if(b <= 0){ out.textContent = 'Enter the subtrade amount from the cost breakdown. It\'s already inside this job\'s materials estimate, so it moves to its own row rather than adding to the job.'; return; }
-    const w = b * (1 - mk / 100);
-    out.innerHTML = '$' + Math.round(b).toLocaleString() + ' less ' + mk + '% markup = <b>$' + Math.round(w).toLocaleString() + '</b> to work with'
+    if(b <= 0){ out.textContent = 'Enter the Sub Trades amount from the cost breakdown (with its markup). It\'s a separate line from Hardware/Materials, so it adds to the job\'s estimated cost.'; return; }
+    const w = b / (1 + mk / 100);
+    out.innerHTML = '$' + Math.round(b).toLocaleString() + ' less its ' + mk + '% markup = <b>$' + Math.round(w).toLocaleString() + '</b> to work with'
       + (rate > 0 ? ' — about <b>' + (w / rate).toFixed(1) + 'h</b> at this job\'s $' + rate.toFixed(2) + '/hr before any materials.' : '.');
   };
   window.stModalSync = sync;
@@ -9607,7 +9624,7 @@ function renderSubtradeSection(jobId, jobName, ST, isOpen){
       + '</div>';
     if(g.budgetIndex != null){
       body += '<div style="font-size:10px;color:var(--text3);margin-top:3px;line-height:1.5;">'
-        + $$(g.budget) + ' − ' + g.markup + '% markup = ' + $$(g.working)
+        + $$(g.budget) + ' − ' + g.markup + '% markup (' + $$(g.markupAmt) + ') = ' + $$(g.working)
         + (g.mat > 0 ? ' − ' + $$(g.mat) + ' bought' : '')
         + (g.planned > 0 ? ' − <span style="color:var(--amber)">~' + $$(g.planned) + ' future</span>' : '')
         + ((g.mat > 0 || g.planned > 0) ? ' = ' + $$(g.leftAfterMat) : '')
@@ -9635,7 +9652,7 @@ function renderSubtradeSection(jobId, jobName, ST, isOpen){
     + body
     + '<div style="padding:6px 10px;border-bottom:1px solid var(--border);">'
     + '<button onclick="event.stopPropagation();openSubtradeModal(\'' + jobId + '\',\'' + jn + '\',null,\'budget\')" style="background:rgba(45,212,191,0.15);border:1px solid ' + ST_TEAL + ';color:' + ST_TEAL + ';font-family:\'DM Sans\',sans-serif;font-size:11px;font-weight:600;padding:5px 9px;border-radius:3px;cursor:pointer;">+ Subtrade</button></div>'
-    + (ST.count ? '' : '<div style="padding:0 10px 8px;font-size:9px;color:var(--text3);">Add the subtrade amount from the cost breakdown (e.g. laminate tops, locks). It comes out of the materials estimate into its own row, with hours left worked out at this job\'s rate.</div>')
+    + (ST.count ? '' : '<div style="padding:0 10px 8px;font-size:9px;color:var(--text3);">Add the Sub Trades amount from the cost breakdown (e.g. laminate tops, locks). It\'s a separate line from materials, with hours left worked out at this job\'s rate.</div>')
     + '</div></div>';
 }
 
