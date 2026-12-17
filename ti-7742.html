@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no">
-<title>TUC Daily Log v10.35</title>
+<title>TUC Daily Log v10.36</title>
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
@@ -2854,7 +2854,7 @@ function syncExtraReasonRow(which){
 
 // ─── STATE ────────────────────────────────────────────────────
 const LS_KEY  = 'tucDailyLogV4';
-const APP_VER = '10.35';
+const APP_VER = '10.36';
 let state = { entries:[], notes:[], localModified:0, burnPerDay:494, revenuePerHr:170,
   monthlyOverheadBurn:11874, productionHrsPerDay:5.34, productionRate:37.69, workingDaysPerMonth:21.7,
   helperEntries:[], helpers:[], helperPayPeriod:{frequency:'biweekly', anchorDate:'2026-01-05'}, holidays:[] };
@@ -8052,6 +8052,11 @@ async function fetchJobCost(){
       var aDone = !!jcCompleted[a.job_id];
       var bDone = !!jcCompleted[b.job_id];
       if(aDone !== bDone) return aDone ? 1 : -1;
+      // v10.36: the Completed list reads A–Z
+      if(aDone && bDone){
+        return (resolveJobNameById(a.job_id, a.job_name) || a.job_name || '')
+          .localeCompare(resolveJobNameById(b.job_id, b.job_name) || b.job_name || '', undefined, {sensitivity:'base'});
+      }
       var ad = jcSortKey[a.job_id];
       var bd = jcSortKey[b.job_id];
       if(ad != null && bd != null) return ad - bd;
@@ -12741,6 +12746,41 @@ function showUpdateBar(live){
   document.body.appendChild(bar);
 }
 
+// ─── ONE-TIME FIX (v10.36): 20 Nov entries on the wrong job ──────
+// Four entries from the afternoon of 20 Nov were logged to "Carolynne - Shelf" but
+// belong to "Spotswood CV - Fireplace Wall Unit" (he confirmed 11 Dec). Entries live on
+// the phone and a server-side edit gets overwritten by its next sync, so the move has
+// to happen here. Only touches those four ids, and only while they're still on
+// Carolynne, so it does nothing on later loads. Task names are kept as logged.
+async function fixNov20SpotswoodEntries(){
+  const FROM = '54cfedbe-5299-44e3-88f1-f787c91b10a8';
+  const TO = 'job_1796054750412_lal8';
+  const TO_NAME = 'Spotswood CV - Fireplace Wall Unit';
+  const IDS = ['1795212823738', '1795214640000', '1795216140000', '1795227480000'];
+  const moved = [];
+  state.entries.forEach(e => {
+    if(e && IDS.includes(String(e.id)) && e.jobId === FROM){
+      moved.push({taskName: e.taskName, phase: e.phase, taskId: e.taskId, fin: !!e.isFinishing});
+      e.jobId = TO;
+      e.jobName = TO_NAME;
+    }
+  });
+  if(!moved.length) return;
+  saveState();
+  try {
+    for(const m of moved){
+      if(!m.taskName) continue;
+      await resyncJobTask(FROM, m.taskName, m.fin ? 'shop' : (m.phase || 'shop'), m.taskId);
+      await resyncJobTask(TO, m.taskName, m.phase, m.taskId);
+    }
+  } catch(err){ console.warn('fixNov20SpotswoodEntries resync:', err); }
+  showToast('Moved ' + moved.length + ' Nov 20 entries to Spotswood CV', 'green');
+  const jobsTab = document.getElementById('tab-jobs');
+  if(jobsTab && jobsTab.classList.contains('active')) fetchJobSummary();
+  const jcTab = document.getElementById('tab-jobcost');
+  if(jcTab && jcTab.classList.contains('active')) fetchJobCost();
+}
+
 // ─── INIT ────────────────────────────────────────────────────
 try {
   loadState();
@@ -12755,6 +12795,7 @@ try {
   document.addEventListener('visibilitychange',()=>{if(!document.hidden)pullFromCloud();});
   setTimeout(()=>checkForUpdate(true), 3000);
   loadSubtradeTaskNames();   // v10.33
+  setTimeout(()=>{ fixNov20SpotswoodEntries().catch(e=>console.warn(e)); }, 6000);   // v10.36 one-time
   document.addEventListener('visibilitychange',()=>{if(!document.hidden)checkForUpdate(false);});
 } catch(initErr){
   console.error('Init error:',initErr);
