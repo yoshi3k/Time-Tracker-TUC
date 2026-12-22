@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no">
-<title>TUC Daily Log v10.37</title>
+<title>TUC Daily Log v10.38</title>
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
@@ -2854,7 +2854,7 @@ function syncExtraReasonRow(which){
 
 // ─── STATE ────────────────────────────────────────────────────
 const LS_KEY  = 'tucDailyLogV4';
-const APP_VER = '10.37';
+const APP_VER = '10.38';
 let state = { entries:[], notes:[], localModified:0, burnPerDay:494, revenuePerHr:170,
   monthlyOverheadBurn:11874, productionHrsPerDay:5.34, productionRate:37.69, workingDaysPerMonth:21.7,
   helperEntries:[], helpers:[], helperPayPeriod:{frequency:'biweekly', anchorDate:'2026-01-05'}, holidays:[] };
@@ -7308,23 +7308,21 @@ function renderEntrySearch(){
 let helperEditingId = null;
 
 function helperPayPeriodBounds(mode){
-  // Returns {start, end} as YYYY-MM-DD strings (inclusive)
+  // Returns {start, end} as YYYY-MM-DD strings (inclusive).
+  // v10.38: count whole calendar days in UTC. Local-time maths lost an hour across the
+  // year (349.96 days, floored to 349), so the first day of a new period showed the
+  // previous one.
   const cfg = state.helperPayPeriod || {frequency:'biweekly', anchorDate:'2026-01-05'};
-  const anchor = new Date(cfg.anchorDate + 'T12:00:00');
-  const today = new Date(todayStr() + 'T12:00:00');
   const periodDays = cfg.frequency === 'weekly' ? 7 : 14;
   const msPerDay = 86400000;
-  // Days elapsed since anchor
-  const daysDiff = Math.floor((today - anchor) / msPerDay);
-  // Which period is current? floor to nearest multiple
+  const dayNum = ymd => { const p = String(ymd).split('-').map(Number); return Math.round(Date.UTC(p[0], p[1] - 1, p[2]) / msPerDay); };
+  const anchorDay = dayNum(cfg.anchorDate);
+  const daysDiff = dayNum(todayStr()) - anchorDay;
   let periodsSinceAnchor = Math.floor(daysDiff / periodDays);
   if(mode === 'previous') periodsSinceAnchor = periodsSinceAnchor - 1;
-  const start = new Date(anchor);
-  start.setDate(anchor.getDate() + periodsSinceAnchor * periodDays);
-  const end = new Date(start);
-  end.setDate(start.getDate() + periodDays - 1);
-  const fmt = d => `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`;
-  return {start: fmt(start), end: fmt(end)};
+  const startDay = anchorDay + periodsSinceAnchor * periodDays;
+  const fmt = n => new Date(n * msPerDay).toISOString().slice(0, 10);
+  return {start: fmt(startDay), end: fmt(startDay + periodDays - 1)};
 }
 
 function helperFilterEntriesByPeriod(entries, filterVal){
