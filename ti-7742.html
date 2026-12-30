@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no">
-<title>TUC Daily Log v10.38</title>
+<title>TUC Daily Log v10.39</title>
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
@@ -2854,7 +2854,7 @@ function syncExtraReasonRow(which){
 
 // ─── STATE ────────────────────────────────────────────────────
 const LS_KEY  = 'tucDailyLogV4';
-const APP_VER = '10.38';
+const APP_VER = '10.39';
 let state = { entries:[], notes:[], localModified:0, burnPerDay:494, revenuePerHr:170,
   monthlyOverheadBurn:11874, productionHrsPerDay:5.34, productionRate:37.69, workingDaysPerMonth:21.7,
   helperEntries:[], helpers:[], helperPayPeriod:{frequency:'biweekly', anchorDate:'2026-01-05'}, holidays:[] };
@@ -4427,9 +4427,9 @@ async function resyncJobTask(jobId, taskName, phase, taskId){
   const totalActual = Math.round(matching.reduce((s,x)=>s+msToHrs(x.endTs-x.startTs),0)*100)/100;
   const totalQty = matching.some(x=>x.qty!=null) ? Math.round(matching.reduce((s,x)=>s+(x.qty||0),0)*100)/100 : null;
   const unit = matching.find(x=>x.unit)?.unit || null;
-  const taskArr = phase==='install' ? catalog.installTasks : catalog.shopTasks;
-  const taskObj = taskId ? taskArr.find(t=>t.id===taskId) : null;
-  const estHrs = taskObj?.est_hrs ?? null;
+  // v10.39: a task's estimate comes only from his estimate. Logging time used to write
+  // the task picker's generic default (e.g. Assembly 1.15h) over the job's own figure
+  // (Hartley Assembly 9.87h) on every save. Never send est_hrs from here.
   const jobName = matching[0].jobName||null;
   const headers={'apikey':SB_KEY,'Authorization':'Bearer '+SB_KEY,'Content-Type':'application/json'};
   const chk = await fetch(`${SB_URL}/rest/v1/tuc_job_tasks?job_id=eq.${jobId}&task_name=eq.${encodeURIComponent(taskName)}${phaseFilter}&select=id`,{headers:{'apikey':SB_KEY,'Authorization':'Bearer '+SB_KEY}});
@@ -4437,13 +4437,13 @@ async function resyncJobTask(jobId, taskName, phase, taskId){
   if(rows&&rows.length){
     await fetch(`${SB_URL}/rest/v1/tuc_job_tasks?id=eq.${rows[0].id}`,{
       method:'PATCH', headers,
-      body: JSON.stringify({actual_hrs:totalActual, qty_total:totalQty, unit, entries_count:matching.length, est_hrs:estHrs, updated_at:new Date().toISOString()})
+      body: JSON.stringify({actual_hrs:totalActual, qty_total:totalQty, unit, entries_count:matching.length, updated_at:new Date().toISOString()})
     });
   } else {
     // No row yet — insert it (happens when tagging a previously untagged entry via edit)
     const payload = {
       job_id:jobId, job_name:jobName, phase:normalizedPhase,
-      task_id:taskId||null, task_name:taskName, est_hrs:estHrs,
+      task_id:taskId||null, task_name:taskName, est_hrs:null,   // not in the estimate → no estimate (v10.39)
       actual_hrs:totalActual, qty_total:totalQty, unit,
       entries_count:matching.length
     };
@@ -6355,14 +6355,12 @@ async function upsertJobTask(entry){
         body: JSON.stringify({actual_hrs:newActual, qty_total:newQty, entries_count:newCount, unit:newUnit, updated_at:new Date().toISOString()})
       });
     } else {
-      // New row — could be a planned task (has taskId) or unplanned (no taskId)
-      const taskArr = entry.phase==='install' ? catalog.installTasks : catalog.shopTasks;
-      const taskObj = entry.taskId ? taskArr.find(t=>t.id===entry.taskId) : null;
-      const estHrs = taskObj?.est_hrs ?? null;
+      // New row — the task wasn't in this job's estimate, so it has no estimate.
+      // (v10.39: it used to take the task picker's generic default hours.)
       const payload = {
         job_id:entry.jobId, job_name:entry.jobName,
         phase:entryPhase, task_id:entry.taskId||null,
-        task_name:entry.taskName, est_hrs:estHrs,
+        task_name:entry.taskName, est_hrs:null,
         actual_hrs:Math.round(actualHrs*100)/100,
         qty_total:qty, unit:entry.unit||null, entries_count:1
       };
